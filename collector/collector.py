@@ -1392,6 +1392,36 @@ def collect_health(config: dict, logger: logging.Logger, dry_run: bool = False) 
     return _sync(config, name, system_id, logger)
 
 
+def collect_eln_backup(config: dict, logger: logging.Logger, dry_run: bool = False) -> bool:
+    """--mode eln_backup: one `eln_backup` message per status file in "eln_backup.paths"
+    (lib/eln_backup.py), recorded and sent now. Run daily on the machine that runs the backup."""
+    logger.info("=== ELN BACKUP STATUS ===")
+    ident = _identity(config, logger)
+    if ident is None:
+        return False
+    name, system_id, device_type = ident
+    paths = settings.value(config, 'eln_backup.paths', logger)
+    if not paths:
+        logger.error('No ELN backup status files configured: set "eln_backup": {"paths": [...]} '
+                     'in the collector config')
+        return False
+    from lib import eln_backup
+    entries = []
+    for payload in eln_backup.collect(paths):
+        logger.info(f"{payload['source_path']}: {payload['source_status']}"
+                    + (f", last run {payload.get('last_run_started')} "
+                       f"{payload.get('last_run_status', '?')}" if payload['source_status'] == 'ok'
+                       else f" ({payload.get('source_error')})"))
+        entries.append({'header': build_header(name, system_id, device_type),
+                        'data': {**payload, 'data_type': 'eln_backup'}})
+    if dry_run:
+        _print_messages(entries)
+        return True
+    if not _record(config, name, entries, logger):
+        return False
+    return _sync(config, name, system_id, logger)
+
+
 class _BatchOutcome:
     """Result of POSTing one batch: msg_ids to drop from the queue, and what to do next."""
     __slots__ = ('acked', 'complete', 'stop', 'split')
@@ -2327,8 +2357,9 @@ def get_network_stats(config: dict, nas_name: str, persist: bool = True) -> dict
 def main():
     parser = argparse.ArgumentParser(description='Lab Monitor Collector')
     parser.add_argument('--config', required=True, help='Config file')
-    parser.add_argument('--mode', choices=['disk', 'metrics', 'health'], default='disk',
-                        help='Collection mode (health: a full storage-health check, sent now)')
+    parser.add_argument('--mode', choices=['disk', 'metrics', 'health', 'eln_backup'], default='disk',
+                        help='Collection mode (health: a full storage-health check, sent now; '
+                             'eln_backup: the ELN backup status files in "eln_backup.paths")')
     parser.add_argument('--dry-run', action='store_true',
                         help='Print the messages as JSON on stdout; archive, queue, send and save nothing')
     parser.add_argument('--no-sync', action='store_true',
@@ -2358,6 +2389,8 @@ def main():
         success = collect_disk_usage(config, logger, dry_run=args.dry_run, sync=not args.no_sync)
     elif args.mode == 'health':
         success = collect_health(config, logger, dry_run=args.dry_run)
+    elif args.mode == 'eln_backup':
+        success = collect_eln_backup(config, logger, dry_run=args.dry_run)
     else:
         success = collect_metrics(config, logger, dry_run=args.dry_run)
     

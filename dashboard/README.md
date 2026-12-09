@@ -57,6 +57,7 @@ Dashboard reads `config.json` in its directory (see `config.example.json`):
 | `stale_minutes` | 15 | A system with no `system_metrics` for this long is shown as **stale** (amber) |
 | `offline_minutes` | 120 | ...and after this long as **offline** (red) |
 | `disk_stale_hours` | 36 | The disk snapshot age on a card is flagged after this long (scans run daily) |
+| `eln_backup_stale_days` | 8 | An ELN backup chip turns amber (⚠) when its last run is older than this (the backup runs weekly) |
 | `chart_max_points` | 2000 | Max points per history chart; longer ranges are bucket-averaged |
 | `history_max_rows` | 100000 | Row cap (`limit`) sent to the Manager for time-range history queries |
 | `threads` | 8 | waitress worker threads |
@@ -184,6 +185,9 @@ restarts both, which clears the caches.
 | "Disk scan N h ago (expected daily)" in amber | The disk snapshot is older than `disk_stale_hours` |
 | "N folder(s) timed out / could not be scanned" | The collector couldn't measure those folders in the last scan. They are left out, not shown as 0. |
 | `—` | Not measured. The collector couldn't read this value; it isn't zero. |
+| "Backups" row: ELN backup chip | The lab's ELN backup, as reported by `collector.py --mode eln_backup` on the machine that runs it: last run, OK / FAILED, files new / removed / replaced, size. Hover for the check's checksums, the last good run and the last full checksum pass. Read from the Manager every 10 minutes. |
+| ELN backup chip amber with ⚠ | The last run is older than `eln_backup_stale_days` (8): the weekly job didn't run, or its status didn't reach the Manager. Also when the status file is missing or unreadable. |
+| ELN backup chip red with ✖ | The last run failed; the chip says why (e.g. "backup: 2 errors", "check: 3 missing"). Details in `runs\` and `logs\` of the backup folder. |
 
 Card and summary-strip colours use the same thresholds: CPU/RAM amber at 50% and red at 75%; volumes amber at 75% and red at 90%. Byte values use binary units (KiB, MiB, GiB, TiB = 1024-based).
 

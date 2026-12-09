@@ -1200,6 +1200,12 @@ body {
     outline-offset: 2px;
 }
 
+/* ELN backup chips: information only (no detail to open), so no click look */
+.sys-btn.eln-backup { cursor: default; }
+.sys-btn.eln-backup:hover { box-shadow: none; }
+.sys-btn.eln-backup .eln-backup-reason { color: #c0392b; }
+.sys-btn.eln-backup.warning .eln-backup-reason { color: #d68910; }
+
 /* The chip whose detail is open */
 .sys-btn.selected {
     outline: 3px solid var(--secondary);

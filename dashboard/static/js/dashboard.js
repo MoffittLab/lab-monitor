@@ -511,7 +511,7 @@ function updateDashboard(data) {
     if (selectedSystem !== null && !Object.prototype.hasOwnProperty.call(systems, selectedSystem)) {
         setSelectedSystem(null);       // the system is gone (deleted on the Manager)
     }
-    renderSummaryStrip(ordered);
+    renderSummaryStrip(ordered, data.eln_backups);
     clearGridMessage();
     renderCards(ordered.flatMap(([, items]) => items).filter(([name]) => name === selectedSystem));
     setDetailHint(selectedSystem === null);
@@ -647,7 +647,7 @@ function clearGridMessage() {
 // System summary buttons (compact strip above the full cards)
 // -------------------------------------------------------------------------
 
-function renderSummaryStrip(orderedGroups) {
+function renderSummaryStrip(orderedGroups, elnBackups) {
     const strip = document.getElementById('systemSummaryStrip');
     const rows = [];
     for (const [key, items] of orderedGroups) {
@@ -660,7 +660,72 @@ function renderSummaryStrip(orderedGroups) {
         for (const [name, sys] of items) row.appendChild(createSummaryButton(name, sys));
         rows.push(row);
     }
+    const backups = buildElnBackupRow(elnBackups);
+    if (backups) rows.push(backups);
     strip.replaceChildren(...rows);
+}
+
+// -------------------------------------------------------------------------
+// ELN backup chips (collector --mode eln_backup; state worked out by the
+// Dashboard server: ok, warning = overdue or status file unreadable, failed)
+// -------------------------------------------------------------------------
+
+function buildElnBackupRow(backups) {
+    if (!Array.isArray(backups) || backups.length === 0) return null;
+    const row = document.createElement('div');
+    row.className = 'sys-btn-group';
+    const lbl = document.createElement('div');
+    lbl.className = 'sys-btn-group-label';
+    lbl.textContent = 'Backups';
+    row.appendChild(lbl);
+    for (const b of backups) {
+        if (!b || typeof b !== 'object') continue;
+        const chip = document.createElement('div');
+        const stateCls = b.state === 'failed' ? 'danger' : b.state === 'warning' ? 'warning' : '';
+        chip.className = ['sys-btn', 'eln-backup', stateCls].filter(Boolean).join(' ');
+        chip.title = elnBackupTip(b);
+        chip.innerHTML = buildElnBackupHtml(b);
+        row.appendChild(chip);
+    }
+    return row;
+}
+
+function elnBackupWhen(ts) {
+    const ms = parseTs(ts);
+    if (ms === null) return 'never';
+    return new Date(ms).toLocaleString([], { weekday: 'short', month: 'numeric', day: 'numeric',
+                                             hour: '2-digit', minute: '2-digit' });
+}
+
+function buildElnBackupHtml(b) {
+    const name    = 'ELN backup' + (b.backup_name ? ' · ' + b.backup_name : '');
+    const result  = b.last_run_status === 'ok' ? 'OK' : b.last_run_status === 'failed' ? 'FAILED' : '—';
+    const glyphHtml = b.state === 'failed'  ? '<span class="sys-btn-health critical">✖</span>'
+                    : b.state === 'warning' ? '<span class="sys-btn-health warning">⚠</span>' : '';
+    const reasonHtml = b.state !== 'ok' && b.state_reason
+        ? html`<div class="sys-btn-stat eln-backup-reason">${escapeHtml(b.state_reason)}</div>` : '';
+    return html`
+        <div class="sys-btn-header"><div class="sys-btn-name">${escapeHtml(name)}</div>${glyphHtml}</div>
+        <div class="sys-btn-stat">Last run ${escapeHtml(elnBackupWhen(b.last_run_started))} · ${escapeHtml(result)}</div>
+        <div class="sys-btn-stat">${fmtInt(b.files_new)} new · ${fmtInt(b.files_removed)} removed · ${fmtInt(b.files_replaced)} replaced · ${formatBytes(b.total_bytes)}</div>
+        ${reasonHtml}`;
+}
+
+function elnBackupTip(b) {
+    const lines = [
+        'ELN backup' + (b.backup_name ? ' ' + b.backup_name : '') + ' (reported by ' + (b.system || '?') + ')',
+        'Last run: ' + elnBackupWhen(b.last_run_started)
+            + (toNumber(b.last_run_minutes) !== null ? ', ' + Math.round(b.last_run_minutes) + ' min' : ''),
+        'Backup: ' + (b.backup_status || '—') + ', check: ' + (b.verify_status || '—'),
+    ];
+    if (toNumber(b.checksums_checked) !== null) {
+        lines.push('Checksums: ' + fmtInt(b.checksums_matched) + ' of ' + fmtInt(b.checksums_checked)
+                   + ' match (' + (b.checksum_mode || '—') + ')');
+    }
+    lines.push('Last good run: ' + elnBackupWhen(b.last_ok));
+    lines.push('Last full checksum pass: ' + elnBackupWhen(b.last_full_check));
+    if (b.state !== 'ok' && b.state_reason) lines.push(String(b.state_reason));
+    return lines.join('\n');
 }
 
 function createSummaryButton(systemName, sys) {

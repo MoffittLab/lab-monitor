@@ -328,6 +328,7 @@ def init_app(config: dict, logger: logging.Logger):
         _session = None
     _data_cache.clear()
     _endpoint_cache.clear()
+    _eln_last_good.clear()
     with _login_lock:
         _login_failures.clear()
     _signing_key = _make_signing_key(config['auth'], logger) if config.get('auth') else None
@@ -533,7 +534,9 @@ def _manager_fetch(path: str, params: dict = None) -> ManagerResult:
 
     if r.status_code != 200:
         # An older Manager answers 404 to the optional endpoints on every poll (R7)
-        log = _logger.debug if r.status_code == 404 and path in OPTIONAL_ENDPOINTS else _logger.warning
+        # (and to an ELN backup read for a system it doesn't know)
+        log = _logger.debug if r.status_code == 404 and (
+            path in OPTIONAL_ENDPOINTS or path.endswith('/eln_backup')) else _logger.warning
         log(f"Manager {path} returned {r.status_code}")
         reason = {
             401: 'HTTP 401 (Manager rejected manager_token)',
@@ -991,6 +994,105 @@ def _clean_usage(resp: dict, entry: dict) -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# ELN backup (collector --mode eln_backup): one chip per backup status file.
+# The Manager stores eln_backup like any type it doesn't interpret, so it is
+# read from each system's history, GET /api/data/<system>/eln_backup (newest
+# first), at most every ELN_BACKUP_TTL seconds.  A system that never sent one
+# answers with no rows; a failed call keeps the last good answer.
+# ---------------------------------------------------------------------------
+
+ELN_BACKUP_TTL   = 600
+ELN_BACKUP_ROWS  = 10            # newest rows read per system (several status files)
+ELN_BACKUP_STALE_DAYS = 8        # a weekly job: warn when the last run is older
+ELN_BACKUP_NUMBERS = ('last_run_minutes', 'files_new', 'files_replaced', 'files_removed',
+                      'files_archived', 'errors', 'checksums_checked', 'checksums_matched',
+                      'total_bytes', 'drive_bytes', 'dupl_bytes', 'arch_bytes', 'stored_files',
+                      'drive_files')
+ELN_BACKUP_STRINGS = {'backup_name': 64, 'source_path': 200, 'source_status': 16,
+                      'source_error': 200, 'last_run_started': 40, 'last_run_finished': 40,
+                      'last_run_status': 16, 'last_run_reason': 200, 'backup_status': 16,
+                      'verify_status': 16, 'checksum_mode': 32, 'last_ok': 40,
+                      'last_full_check': 40, 'timestamp': 40, 'version': 200}
+_eln_last_good = {}              # path -> rows of the last good answer
+
+
+def _eln_path(name: str) -> str:
+    return f'/api/data/{name}/eln_backup'
+
+
+def fetch_eln_backups(names) -> dict:
+    """{system: [rows]} of each system's newest eln_backup rows (cached ELN_BACKUP_TTL)."""
+    out, futures = {}, {}
+    for name in names:
+        if not _valid_system_name(name):
+            continue
+        path = _eln_path(name)
+        cached = _endpoint_cache.get(path)
+        if cached is not None:
+            out[name] = cached.data
+        else:
+            futures[name] = _executor.submit(_manager_fetch, path, {'limit': ELN_BACKUP_ROWS})
+    for name, future in futures.items():
+        path = _eln_path(name)
+        try:
+            res = future.result()
+        except Exception as e:   # bug guard, as in fetch_manager_state
+            _logger.error(f"Unexpected error fetching {path}: {e}", exc_info=True)
+            res = ManagerResult(None, 'internal error', None)
+        if res.error is None and isinstance(res.data, dict):
+            rows = res.data.get('rows')
+            rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+            _eln_last_good[path] = rows
+            _endpoint_cache.put(path, ManagerResult(rows, None, res.status), ELN_BACKUP_TTL)
+            out[name] = rows
+        elif res.status in (400, 404):   # unknown system / older Manager: nothing to show
+            _endpoint_cache.put(path, ManagerResult([], None, res.status), ELN_BACKUP_TTL)
+            out[name] = []
+        else:
+            out[name] = _eln_last_good.get(path, [])
+    return out
+
+
+def eln_backup_state(entry: dict, now: float, stale_days: float) -> tuple:
+    """('ok' | 'warning' | 'failed', reason or None) of one backup."""
+    if entry.get('source_status') != 'ok':
+        why = entry.get('source_error')
+        return 'warning', f"status file {entry.get('source_status') or 'unknown'}" + (f": {why}" if why else '')
+    if entry.get('last_run_status') == 'failed':
+        return 'failed', entry.get('last_run_reason') or 'the last run failed'
+    started = _parse_ts(entry.get('last_run_started'))
+    if started is None:
+        return 'warning', 'no run recorded'
+    age_days = (now - started) / 86400
+    if age_days > stale_days:
+        return 'warning', f'no backup for {int(age_days)} days'
+    if entry.get('last_run_status') != 'ok':
+        return 'warning', 'result of the last run unknown'
+    return 'ok', None
+
+
+def eln_backup_entries(rows_by_system: dict, now: float = None) -> list:
+    """The newest row of each status file, cleaned, with its state; sorted by system and name."""
+    now = _now() if now is None else now
+    stale = _num_config('eln_backup_stale_days', ELN_BACKUP_STALE_DAYS, minimum=1)
+    entries = []
+    for system, rows in rows_by_system.items():
+        seen = set()
+        for row in rows:                      # newest first
+            source = row.get('source_path')
+            if source in seen:
+                continue
+            seen.add(source)
+            e = {'system': system}
+            e.update({k: _to_float(row.get(k)) for k in ELN_BACKUP_NUMBERS})
+            e.update({k: _clean_str(row.get(k), n) for k, n in ELN_BACKUP_STRINGS.items()})
+            e['state'], e['state_reason'] = eln_backup_state(e, now, stale)
+            entries.append(e)
+    entries.sort(key=lambda e: (e['system'], e.get('backup_name') or '', e.get('source_path') or ''))
+    return entries
+
+
 def _blank_system(name: str, device_type='unknown') -> dict:
     return {
         'name': name, 'system_id': None, 'device_type': device_type or 'unknown',
@@ -1184,7 +1286,13 @@ def build_data_payload() -> tuple:
             "timestamp": now,
         }, 502
 
-    return _json_safe({
+    try:
+        eln_backups = eln_backup_entries(fetch_eln_backups(sorted(systems)))
+    except Exception as e:   # never let the backup chips break the dashboard
+        _logger.error(f"ELN backup status failed: {e}", exc_info=True)
+        eln_backups = []
+
+    payload = {
         "success":       True,
         "timestamp":     now,
         "degraded":      bool(errors),
@@ -1192,7 +1300,10 @@ def build_data_payload() -> tuple:
         "systems":       systems,
         "global_totals": global_totals,
         "features":      features,
-    }), 200
+    }
+    if eln_backups:      # only when some system reports one: otherwise exactly as before
+        payload["eln_backups"] = eln_backups
+    return _json_safe(payload), 200
 
 
 def downsample(points: list, max_points: int) -> list:
