@@ -114,6 +114,7 @@ which the collector and `config_tool.py` share.
 | `storage_breakdown.cold_days` | `[365, 1095]` | The two "not modified for" thresholds, in days (two increasing integers) |
 | `storage_breakdown.name_lookup_budget_seconds` | `30` | Total time for uid → name lookups; the rest stay `uid:<n>` |
 | `storage_breakdown.max_timeout_fraction` | `0.6` | Time guard: a folder gets the breakdown walk only if its previous scan took at most this fraction of `timeout_seconds` (0.05–1) |
+| `eln_backup.paths` | `[]` | Status files of the lab's ELN backup, read by `--mode eln_backup` (only on the machine that runs the backup) |
 
 Service names in `sessions.ports` / `extra_ports` must match `^[a-z][a-z0-9]{0,15}$` and ports 1–65535;
 an invalid entry is dropped on its own with a warning. Check a config without running anything:
@@ -135,6 +136,7 @@ A value the collector would reject is replaced by its default, with a warning.
 python collector.py --config local/config.json --mode disk      # Daily
 python collector.py --config local/config.json --mode metrics   # Every 5 min
 python collector.py --config local/config.json --mode health    # By hand: a full storage-health check, sent now
+python collector.py --config local/config.json --mode eln_backup  # Daily, on the ELN backup's machine only
 python collector.py --config local/config.json --mode metrics --dry-run   # Print, send nothing
 ```
 
@@ -147,6 +149,19 @@ metrics dry run shows interval averages only after at least one real run has wri
 **`--mode health`** runs every storage-health source at once (`trigger: "manual"`) and sends the message,
 even when `storage_health.enabled` is false. With `--dry-run` it is a quick way to see what the collector
 account can read: `"sources"` lists each source's status.
+
+**`--mode eln_backup`** reports the lab's ELN backup (moffitt-ai-tools, `policy/eln-backup`). Its weekly
+job writes a small status file on the machine it runs on (`C:\ProgramData\eln-backup\status.json` on
+atlantis). This mode reads each file in `eln_backup.paths` and sends one `eln_backup` message per file:
+when the backup last ran, whether it and its check succeeded (`last_run_status` `ok` / `failed` and a
+short `last_run_reason`), files new / replaced / removed, and the backup's size. It sends every run,
+with no state file. A missing, unreadable or malformed file is sent as such (`source_status` `missing` /
+`unreadable` / `invalid` and `source_error`), with the other fields left out. The Dashboard shows each
+backup as a chip in a "Backups" row and marks it ⚠ when the last run is more than 8 days old (or the
+file can't be read) and ✖ when it failed. Only the machine that runs the backup needs it; set it up
+there, as Administrator, with `register-eln-backup.ps1` (sets `eln_backup.paths` and registers the daily
+task "Lab Monitor - ELN Backup Status", 07:00, as SYSTEM). The Manager needs no change: it stores
+`eln_backup` like any other type it doesn't interpret.
 
 ### Unmeasured values are `null`
 

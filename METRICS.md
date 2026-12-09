@@ -14,6 +14,7 @@ The exact wire rules (types, caps, validation, compatibility) are in
 | Disk | `--mode disk` | Daily, 02:00 | `folder_usage`, `storage_breakdown` | Folder sizes, volume used/free/total, grand total; per folder also file counts, cold data and (Linux, DSM) storage per owner |
 | Metrics | `--mode metrics` | Every 5 min | `system_metrics`, one `user_metrics` per reported user, `sessions`, and `storage_health` when due | CPU % averaged over the interval, iowait, RAM, uptime, network, disk I/O, GPUs; per-user CPU-seconds, RAM and GPU use; who is connected; RAID, disk and volume state |
 | Health | `--mode health` | By hand | `storage_health` (`trigger: "manual"`) | A full storage-health check, sent now |
+| ELN backup | `--mode eln_backup` | Daily, 07:00, only on the machine that runs the lab's ELN backup | `eln_backup`, one per status file | When the backup last ran and whether it and its check succeeded; files new, replaced, removed; the backup's size ([below](#eln_backup)) |
 
 `--dry-run` works with every mode: it prints the messages as one JSON list on stdout and archives,
 queues, sends and saves nothing ([collector/README.md](collector/README.md#modes)).
@@ -345,6 +346,31 @@ twice), with the top `device_top_owners` (25) owners.
   past that (about 6,000 measured folders) the smallest folders are left out of this message only,
   counted in `_folders_omitted`; `folder_usage` and the `device` totals still include them.
 - `folder_usage` itself is unchanged.
+
+### eln_backup
+
+Sent by `--mode eln_backup`, one message per file in `eln_backup.paths`: the status file that the lab's
+weekly ELN backup (moffitt-ai-tools, `policy/eln-backup/weekly-backup.py`) writes after each run. The
+collector reports the file as it is; it judges nothing. Every key is top level (numbers or strings), so
+the Manager stores the type in one wide table without interpreting it (PROTOCOL R6) and needs no
+change; the Dashboard reads it from `GET /api/data/<system>/eln_backup`.
+
+| Key | Meaning |
+|-----|---------|
+| `source_path`, `source_status` | The file, and `ok`, `missing`, `unreadable` or `invalid` (with `source_error`); when not `ok`, no other key is sent |
+| `backup_name` | The backup folder's name (e.g. `moffeln1`) |
+| `last_run_started`, `last_run_finished`, `last_run_minutes` | The last run (UTC) |
+| `last_run_status`, `last_run_reason` | `ok` or `failed`, and a short reason (e.g. `check: 3 missing`) |
+| `backup_status`, `verify_status` | Each step's own result (`ok`, `failed`, `not run`) |
+| `files_new`, `files_replaced`, `files_removed`, `files_archived`, `errors` | What the backup's sync did; replaced and removed files' old copies are archived |
+| `checksum_mode`, `checksums_checked`, `checksums_matched` | The check's read-back of Google's MD5s (`last run + sample` weekly, `all` monthly) |
+| `total_bytes`, `drive_bytes`, `dupl_bytes`, `arch_bytes`, `stored_files`, `drive_files` | The backup's size on its share, and the number of files on the Drive |
+| `last_ok`, `last_full_check` | The last run with both steps OK, and the last full checksum pass |
+| `status_written`, `version` | When the job wrote the file, and its code version |
+
+Missing values are left out (never 0). The Dashboard shows one chip per file in a "Backups" row of the
+strip: ⚠ when the last run is more than `eln_backup_stale_days` (8) old or the file isn't readable,
+✖ when the last run failed.
 
 ---
 

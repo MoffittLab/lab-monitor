@@ -69,6 +69,8 @@ SCHEMA = {
     'storage_breakdown.cold_days': ('days', [365, 1095], None),
     'storage_breakdown.name_lookup_budget_seconds': ('number', 30, {'minimum': 0}),
     'storage_breakdown.max_timeout_fraction': ('number', 0.6, {'minimum': 0.05, 'maximum': 1}),
+    # ELN backup status files read by --mode eln_backup (eln_backup.py); none by default
+    'eln_backup.paths':           ('strings', [], None),
 }
 
 # The nested blocks; a block that is not a JSON object counts as missing

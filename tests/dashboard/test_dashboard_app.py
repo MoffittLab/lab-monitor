@@ -253,7 +253,8 @@ def test_manager_calls_run_concurrently(make_client):
     client, fake = make_client(routes={p: waiting for p in dash.POLL_ENDPOINTS})
     body = client.get('/api/data').get_json()
     assert body['success'] is True and body['errors'] == []
-    assert fake.count() == len(dash.POLL_ENDPOINTS)
+    # one call per poll endpoint (the ELN backup reads per system come after the poll)
+    assert sum(fake.count(p) for p in dash.POLL_ENDPOINTS) == len(dash.POLL_ENDPOINTS)
 
 
 # ---------------------------------------------------------------------------
@@ -1502,3 +1503,91 @@ def test_page_has_the_snapshot_tiles_and_the_detail_area(make_client):
                        'lifetimeTransferIn', 'lifetimeTransferOut',
                        'systemSummaryStrip', 'detailHint', 'nasGrid', 'chartCallout'):
         assert f'id="{element_id}"' in page, element_id
+
+
+# ---------------------------------------------------------------------------
+# ELN backup chips (collector --mode eln_backup): read from each system's
+# eln_backup history, newest row per status file, state worked out here
+# ---------------------------------------------------------------------------
+
+ELN_NOW = 1_797_033_600.0          # 2026-12-12T00:00:00Z
+
+
+def eln_row(ts, **fields):
+    row = {'id': 1, 'msg_id': 'm', 'timestamp': ts, 'device_type': 'server',
+           'source_path': r'C:\ProgramData\eln-backup\status.json', 'source_status': 'ok',
+           'backup_name': 'moffeln1', 'last_run_started': '2026-12-10T06:00:00Z',
+           'last_run_status': 'ok', 'backup_status': 'ok', 'verify_status': 'ok',
+           'files_new': 52, 'files_replaced': 41, 'files_removed': 6, 'total_bytes': 528_000_000_000,
+           'last_ok': '2026-12-10T08:12:00Z'}
+    row.update(fields)
+    return row
+
+
+def eln_routes(rows):
+    routes = healthy_manager()
+    routes['/api/data/Atlas/eln_backup'] = FakeResponse(200, {'system': 'Atlas', 'data_type': 'eln_backup',
+                                                             'rows': rows, 'truncated': False})
+    routes['/api/data/Triton/eln_backup'] = FakeResponse(200, {'system': 'Triton', 'data_type': 'eln_backup',
+                                                              'rows': [], 'truncated': False})
+    return routes
+
+
+def test_eln_backup_chip_from_newest_row_per_status_file(make_client, monkeypatch):
+    monkeypatch.setattr(dash, '_now', lambda: ELN_NOW)
+    rows = [eln_row('2026-12-11T07:00:00Z'),
+            eln_row('2026-12-11T07:00:00Z', source_path=r'D:\b\status.json', backup_name='moffeln2',
+                    source_status='missing', source_error='no such file'),
+            eln_row('2026-12-10T07:00:00Z', files_new=999)]           # older row of the first file
+    client, fake = make_client(routes=eln_routes(rows))
+    body = client.get('/api/data').get_json()
+    a, b = body['eln_backups']
+    assert (a['system'], a['backup_name'], a['state'], a['state_reason']) == ('Atlas', 'moffeln1', 'ok', None)
+    assert (a['files_new'], a['files_removed'], a['files_replaced'], a['total_bytes']) == (52, 6, 41, 528e9)
+    assert (b['backup_name'], b['state'], b['state_reason']) == ('moffeln2', 'warning', 'status file missing: no such file')
+    eln_calls = [c for c in fake.calls if c['path'].endswith('/eln_backup')]
+    assert {c['path'] for c in eln_calls} == {'/api/data/Atlas/eln_backup', '/api/data/Triton/eln_backup'}
+    assert all(c['params'] == {'limit': dash.ELN_BACKUP_ROWS} for c in eln_calls)
+    assert body['systems']['Atlas'].get('eln_backup') is None       # the system cards are unchanged
+
+
+@pytest.mark.parametrize('fields, state, reason', [
+    ({}, 'ok', None),
+    ({'last_run_status': 'failed', 'last_run_reason': 'check: 3 missing'}, 'failed', 'check: 3 missing'),
+    ({'last_run_started': '2026-12-02T06:00:00Z'}, 'warning', 'no backup for 9 days'),
+    ({'last_run_started': '2026-12-02T06:00:00Z', 'last_run_status': 'failed'}, 'failed', 'the last run failed'),
+    ({'last_run_started': None}, 'warning', 'no run recorded'),
+    ({'last_run_status': 'maybe'}, 'warning', 'result of the last run unknown'),
+])
+def test_eln_backup_states(make_client, fields, state, reason):
+    e = dash.eln_backup_entries({'Atlas': [eln_row('2026-12-11T07:00:00Z', **fields)]}, now=ELN_NOW)[0]
+    assert (e['state'], e['state_reason']) == (state, reason)
+
+
+def test_eln_backup_stale_days_is_configurable(make_client, monkeypatch):
+    make_client({'eln_backup_stale_days': 1})
+    e = dash.eln_backup_entries({'Atlas': [eln_row('x', last_run_started='2026-12-10T06:00:00Z')]}, now=ELN_NOW)[0]
+    assert (e['state'], e['state_reason']) == ('warning', 'no backup for 1 days')
+
+
+def test_eln_backup_read_every_ten_minutes_and_kept_through_a_failure(make_client, monkeypatch):
+    clock = FakeClock()
+    monkeypatch.setattr(dash, '_monotonic', clock)
+    monkeypatch.setattr(dash, '_now', lambda: ELN_NOW)
+    routes = eln_routes([eln_row('2026-12-11T07:00:00Z')])
+    client, fake = make_client(routes=routes)
+    path = '/api/data/Atlas/eln_backup'
+    assert len(client.get('/api/data').get_json()['eln_backups']) == 1
+    clock.now += 31                                   # past the /api/data cache, within the 600 s
+    client.get('/api/data')
+    assert fake.count(path) == 1
+    clock.now += 600                                  # due again; the Manager call fails
+    routes[path] = requests.exceptions.ConnectionError('down')
+    body = client.get('/api/data').get_json()
+    assert fake.count(path) == 2
+    assert body['eln_backups'][0]['files_new'] == 52  # the last good answer
+
+
+def test_no_eln_backup_means_no_key(make_client):
+    client, _ = make_client(routes=eln_routes([]))
+    assert 'eln_backups' not in client.get('/api/data').get_json()
