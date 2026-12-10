@@ -1061,12 +1061,15 @@ def eln_backup_state(entry: dict, now: float, stale_days: float) -> tuple:
         return 'warning', f"status file {entry.get('source_status') or 'unknown'}" + (f": {why}" if why else '')
     if entry.get('last_run_status') == 'failed':
         return 'failed', entry.get('last_run_reason') or 'the last run failed'
-    started = _parse_ts(entry.get('last_run_started'))
-    if started is None:
+    # age from the end of the last run: a long run (a monthly full check) is reported only
+    # after it ends, so measuring from its start would flag it overdue in the meantime
+    last = _parse_ts(entry.get('last_run_finished')) or _parse_ts(entry.get('last_run_started'))
+    if last is None:
         return 'warning', 'no run recorded'
-    age_days = (now - started) / 86400
+    age_days = (now - last) / 86400
     if age_days > stale_days:
-        return 'warning', f'no backup for {int(age_days)} days'
+        n = int(age_days)
+        return 'warning', f"no backup for {n} day{'s' if n != 1 else ''}"
     if entry.get('last_run_status') != 'ok':
         return 'warning', 'result of the last run unknown'
     return 'ok', None

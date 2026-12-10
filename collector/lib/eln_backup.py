@@ -88,8 +88,9 @@ def read_status(path: str) -> dict:
     except OSError as e:
         payload.update(source_status='unreadable', source_error=(e.strerror or str(e))[:MAX_STR])
         return payload
-    except ValueError as e:
-        payload.update(source_status='invalid', source_error=str(e)[:MAX_STR])
+    except (ValueError, RecursionError) as e:   # RecursionError: JSON nested too deeply
+        payload.update(source_status='invalid',
+                       source_error=(str(e) or type(e).__name__)[:MAX_STR])
         return payload
     payload['source_status'] = 'ok'
     for key, (where, kind) in FIELDS.items():

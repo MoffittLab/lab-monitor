@@ -1557,6 +1557,10 @@ def test_eln_backup_chip_from_newest_row_per_status_file(make_client, monkeypatc
     ({'last_run_started': '2026-12-02T06:00:00Z'}, 'warning', 'no backup for 9 days'),
     ({'last_run_started': '2026-12-02T06:00:00Z', 'last_run_status': 'failed'}, 'failed', 'the last run failed'),
     ({'last_run_started': None}, 'warning', 'no run recorded'),
+    # a long run (a monthly full check) is aged from its end, not its start
+    ({'last_run_started': '2026-12-03T01:00:00Z', 'last_run_finished': '2026-12-04T09:00:00Z'}, 'ok', None),
+    ({'last_run_started': '2026-12-01T01:00:00Z', 'last_run_finished': '2026-12-02T09:00:00Z'},
+     'warning', 'no backup for 9 days'),
     ({'last_run_status': 'maybe'}, 'warning', 'result of the last run unknown'),
 ])
 def test_eln_backup_states(make_client, fields, state, reason):
@@ -1567,7 +1571,7 @@ def test_eln_backup_states(make_client, fields, state, reason):
 def test_eln_backup_stale_days_is_configurable(make_client, monkeypatch):
     make_client({'eln_backup_stale_days': 1})
     e = dash.eln_backup_entries({'Atlas': [eln_row('x', last_run_started='2026-12-10T06:00:00Z')]}, now=ELN_NOW)[0]
-    assert (e['state'], e['state_reason']) == ('warning', 'no backup for 1 days')
+    assert (e['state'], e['state_reason']) == ('warning', 'no backup for 1 day')
 
 
 def test_eln_backup_read_every_ten_minutes_and_kept_through_a_failure(make_client, monkeypatch):

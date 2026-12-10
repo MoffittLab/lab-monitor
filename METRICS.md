@@ -369,7 +369,7 @@ change; the Dashboard reads it from `GET /api/data/<system>/eln_backup`.
 | `status_written`, `version` | When the job wrote the file, and its code version |
 
 Missing values are left out (never 0). The Dashboard shows one chip per file in a "Backups" row of the
-strip: ⚠ when the last run is more than `eln_backup_stale_days` (8) old or the file isn't readable,
+strip: ⚠ when the last run ended more than `eln_backup_stale_days` (8) ago or the file isn't readable,
 ✖ when the last run failed.
 
 ---
