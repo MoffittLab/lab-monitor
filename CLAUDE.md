@@ -24,4 +24,4 @@ without the owner's explicit go-ahead. Schema changes add tables or columns only
   [METRICS.md](METRICS.md) and [manager/README.md](manager/README.md). Unmeasured values are `null`,
   never 0.
 - The GitHub repo is public: never commit tokens, configs with tokens, logs, or real data.
-- Ask before pushing; work on branches, never commit to `main` directly.
+- Ask before pushing. Work and commit directly on `main` (no feature branches).
