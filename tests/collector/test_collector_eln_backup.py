@@ -64,6 +64,7 @@ def test_bad_values_are_left_out(eln, tmp_path):
     (None, 'missing'),
     ('{not json', 'invalid'),
     ('[1, 2]', 'invalid'),
+    ('[' * 100_000, 'invalid'),            # nested too deeply for json (RecursionError)
 ])
 def test_unusable_files_are_reported_not_zeroed(eln, tmp_path, content, status):
     path = tmp_path / 'status.json'

@@ -57,7 +57,7 @@ Dashboard reads `config.json` in its directory (see `config.example.json`):
 | `stale_minutes` | 15 | A system with no `system_metrics` for this long is shown as **stale** (amber) |
 | `offline_minutes` | 120 | ...and after this long as **offline** (red) |
 | `disk_stale_hours` | 36 | The disk snapshot age on a card is flagged after this long (scans run daily) |
-| `eln_backup_stale_days` | 8 | An ELN backup chip turns amber (⚠) when its last run is older than this (the backup runs weekly) |
+| `eln_backup_stale_days` | 8 | An ELN backup chip turns amber (⚠) when its last run ended longer ago than this (the backup runs weekly) |
 | `chart_max_points` | 2000 | Max points per history chart; longer ranges are bucket-averaged |
 | `history_max_rows` | 100000 | Row cap (`limit`) sent to the Manager for time-range history queries |
 | `threads` | 8 | waitress worker threads |
