@@ -1008,7 +1008,7 @@ ELN_BACKUP_STALE_DAYS = 8        # a weekly job: warn when the last run is older
 ELN_BACKUP_NUMBERS = ('last_run_minutes', 'files_new', 'files_replaced', 'files_removed',
                       'files_archived', 'errors', 'checksums_checked', 'checksums_matched',
                       'total_bytes', 'drive_bytes', 'dupl_bytes', 'arch_bytes', 'stored_files',
-                      'drive_files')
+                      'drive_files', 'drives_total', 'drives_ok')
 ELN_BACKUP_STRINGS = {'backup_name': 64, 'source_path': 200, 'source_status': 16,
                       'source_error': 200, 'last_run_started': 40, 'last_run_finished': 40,
                       'last_run_status': 16, 'last_run_reason': 200, 'backup_status': 16,

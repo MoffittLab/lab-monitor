@@ -1206,6 +1206,11 @@ body {
 .sys-btn.eln-backup .eln-backup-reason { color: #c0392b; }
 .sys-btn.eln-backup.warning .eln-backup-reason { color: #d68910; }
 
+/* Drive count badge on the many-drive (Workspace) backup chip: muted when every
+   drive is ok, orange when some drive is behind */
+.sys-btn.eln-backup .eln-drives { margin-left: 6px; font-size: 11px; opacity: 0.75; }
+.sys-btn.eln-backup .eln-drives.warn { color: #d68910; opacity: 1; font-weight: 600; }
+
 /* The chip whose detail is open */
 .sys-btn.selected {
     outline: 3px solid var(--secondary);

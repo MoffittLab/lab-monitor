@@ -702,10 +702,16 @@ function buildElnBackupHtml(b) {
     const result  = b.last_run_status === 'ok' ? 'OK' : b.last_run_status === 'failed' ? 'FAILED' : '—';
     const glyphHtml = b.state === 'failed'  ? '<span class="sys-btn-health critical">✖</span>'
                     : b.state === 'warning' ? '<span class="sys-btn-health warning">⚠</span>' : '';
+    // Drive count for the many-drive (Workspace) job; a single-drive status omits it. Built as a
+    // plain string (like glyphHtml), with only numeric formatters, so it carries no unescaped data.
+    const dt = toNumber(b.drives_total), dok = toNumber(b.drives_ok);
+    const drivesHtml = dt === null ? '' :
+        '<span class="eln-drives' + (dok !== null && dok < dt ? ' warn' : '') + '">'
+        + fmtInt(dok) + '/' + fmtInt(dt) + ' drives</span>';
     const reasonHtml = b.state !== 'ok' && b.state_reason
         ? html`<div class="sys-btn-stat eln-backup-reason">${escapeHtml(b.state_reason)}</div>` : '';
     return html`
-        <div class="sys-btn-header"><div class="sys-btn-name">${escapeHtml(name)}</div>${glyphHtml}</div>
+        <div class="sys-btn-header"><div class="sys-btn-name">${escapeHtml(name)}</div>${drivesHtml}${glyphHtml}</div>
         <div class="sys-btn-stat">Last run ${escapeHtml(elnBackupWhen(b.last_run_started))} · ${escapeHtml(result)}</div>
         <div class="sys-btn-stat">${fmtInt(b.files_new)} new · ${fmtInt(b.files_removed)} removed · ${fmtInt(b.files_replaced)} replaced · ${formatBytes(b.total_bytes)}</div>
         ${reasonHtml}`;
@@ -718,6 +724,9 @@ function elnBackupTip(b) {
             + (toNumber(b.last_run_minutes) !== null ? ', ' + Math.round(b.last_run_minutes) + ' min' : ''),
         'Backup: ' + (b.backup_status || '—') + ', check: ' + (b.verify_status || '—'),
     ];
+    if (toNumber(b.drives_total) !== null) {
+        lines.push('Drives: ' + fmtInt(b.drives_ok) + ' of ' + fmtInt(b.drives_total) + ' backed up and checked ok');
+    }
     if (toNumber(b.checksums_checked) !== null) {
         lines.push('Checksums: ' + fmtInt(b.checksums_matched) + ' of ' + fmtInt(b.checksums_checked)
                    + ' match (' + (b.checksum_mode || '—') + ')');

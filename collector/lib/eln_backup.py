@@ -39,6 +39,10 @@ FIELDS = {
     'checksum_mode':      (('last_run', 'checksum_mode'), 'str'),
     'checksums_checked':  (('last_run', 'checksums_checked'), 'num'),
     'checksums_matched':  (('last_run', 'checksums_matched'), 'num'),
+    # many-drive job (the Workspace backup) only: how many of the drives are ok. A single-drive
+    # status file leaves these out, so the chip simply shows no drive count for it.
+    'drives_total':       (('drives_total',), 'num'),
+    'drives_ok':          (('drives_ok',), 'num'),
     'total_bytes':        (('storage', 'total_bytes'), 'num'),
     'drive_bytes':        (('storage', 'drive_bytes'), 'num'),
     'dupl_bytes':         (('storage', 'dupl_bytes'), 'num'),

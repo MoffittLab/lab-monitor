@@ -1551,6 +1551,16 @@ def test_eln_backup_chip_from_newest_row_per_status_file(make_client, monkeypatc
     assert body['systems']['Atlas'].get('eln_backup') is None       # the system cards are unchanged
 
 
+def test_eln_backup_entry_carries_drive_count(make_client, monkeypatch):
+    monkeypatch.setattr(dash, '_now', lambda: ELN_NOW)
+    row = eln_row('2026-12-11T07:00:00Z', backup_name='moffeln2', drives_total=16, drives_ok=15)
+    e = dash.eln_backup_entries({'Atlas': [row]}, now=ELN_NOW)[0]
+    assert (e['drives_total'], e['drives_ok']) == (16, 15)
+    # a single-drive backup reports no count: the fields are absent, never 0
+    plain = dash.eln_backup_entries({'Atlas': [eln_row('2026-12-11T07:00:00Z')]}, now=ELN_NOW)[0]
+    assert plain.get('drives_total') is None and plain.get('drives_ok') is None
+
+
 @pytest.mark.parametrize('fields, state, reason', [
     ({}, 'ok', None),
     ({'last_run_status': 'failed', 'last_run_reason': 'check: 3 missing'}, 'failed', 'check: 3 missing'),

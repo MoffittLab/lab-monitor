@@ -46,8 +46,38 @@ def test_status_file_becomes_a_flat_payload(eln, tmp_path):
     assert p['last_run_started'] == '2026-12-10T06:00:00Z'
     assert p['last_ok'] == '2026-12-10T08:12:00Z'
     assert 'last_run_reason' not in p                  # null in the file: left out, never ""
+    # a single-drive status has no drive count; the fields are left out, not zeroed
+    assert 'drives_total' not in p and 'drives_ok' not in p
     # flat: every value is a number or a string (charts and the Manager's wide table)
     assert all(isinstance(v, (int, float, str)) for v in p.values())
+
+
+# What moffitt-ai-tools' workspace-backup.py writes (schema 2: many drives, with a drive count)
+STATUS2 = {
+    "schema": 2,
+    "name": "moffeln2",
+    "written": "2026-12-14T04:30:00Z",
+    "drives_total": 16,
+    "drives_ok": 15,
+    "last_run": {
+        "started": "2026-12-14T06:00:00Z", "finished": "2026-12-14T07:40:00Z", "minutes": 100.0,
+        "status": "failed", "reason": "drives failed: Jack Cheng", "checksum_mode": "last run + sample",
+        "backup_status": "ok", "verify_status": "failed",
+        "files_new": 120, "files_replaced": 8, "files_removed": 2, "errors": 1,
+    },
+    "storage": {"total_bytes": 91_000_000_000, "files": 12_345},
+    "last_ok": "2026-12-07T07:30:00Z",
+}
+
+
+def test_many_drive_status_reports_the_drive_count(eln, tmp_path):
+    p = eln.read_status(write(tmp_path / 'status.json', STATUS2))
+    assert p['source_status'] == 'ok'
+    assert p['backup_name'] == 'moffeln2'
+    assert (p['drives_total'], p['drives_ok']) == (16, 15)
+    # the aggregates workspace-backup.py folds into last_run still come through for the chip
+    assert (p['last_run_status'], p['verify_status']) == ('failed', 'failed')
+    assert (p['files_new'], p['files_removed']) == (120, 2)
 
 
 def test_bad_values_are_left_out(eln, tmp_path):
