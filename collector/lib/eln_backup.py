@@ -36,6 +36,8 @@ FIELDS = {
     'files_removed':      (('last_run', 'files_removed'), 'num'),
     'files_archived':     (('last_run', 'files_archived'), 'num'),
     'errors':             (('last_run', 'errors'), 'num'),
+    'warnings':           (('last_run', 'warnings'), 'num'),
+    'last_run_warning':   (('last_run', 'warning'), 'str'),
     'checksum_mode':      (('last_run', 'checksum_mode'), 'str'),
     'checksums_checked':  (('last_run', 'checksums_checked'), 'num'),
     'checksums_matched':  (('last_run', 'checksums_matched'), 'num'),

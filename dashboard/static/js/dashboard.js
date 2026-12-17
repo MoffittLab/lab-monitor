@@ -667,7 +667,8 @@ function renderSummaryStrip(orderedGroups, elnBackups) {
 
 // -------------------------------------------------------------------------
 // ELN backup chips (collector --mode eln_backup; state worked out by the
-// Dashboard server: ok, warning = overdue or status file unreadable, failed)
+// Dashboard server: ok, warning = overdue, status file unreadable or the run
+// gave warnings, failed)
 // -------------------------------------------------------------------------
 
 function buildElnBackupRow(backups) {
@@ -730,6 +731,9 @@ function elnBackupTip(b) {
     if (toNumber(b.checksums_checked) !== null) {
         lines.push('Checksums: ' + fmtInt(b.checksums_matched) + ' of ' + fmtInt(b.checksums_checked)
                    + ' match (' + (b.checksum_mode || '—') + ')');
+    }
+    if (toNumber(b.warnings)) {
+        lines.push('Warnings: ' + fmtInt(b.warnings) + (b.last_run_warning ? ' (' + b.last_run_warning + ')' : ''));
     }
     lines.push('Last good run: ' + elnBackupWhen(b.last_ok));
     lines.push('Last full checksum pass: ' + elnBackupWhen(b.last_full_check));

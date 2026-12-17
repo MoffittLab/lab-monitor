@@ -1572,6 +1572,13 @@ def test_eln_backup_entry_carries_drive_count(make_client, monkeypatch):
     ({'last_run_started': '2026-12-01T01:00:00Z', 'last_run_finished': '2026-12-02T09:00:00Z'},
      'warning', 'no backup for 9 days'),
     ({'last_run_status': 'maybe'}, 'warning', 'result of the last run unknown'),
+    # an OK run with warnings (a file left out of the backup): amber, with the job's own clause
+    ({'warnings': 1, 'last_run_warning': '1 file too large to export'}, 'warning', '1 file too large to export'),
+    ({'warnings': 2}, 'warning', '2 warnings'),
+    ({'warnings': 0, 'last_run_warning': 'x'}, 'ok', None),
+    # a failure outranks warnings
+    ({'warnings': 1, 'last_run_warning': '1 file too large to export', 'last_run_status': 'failed',
+      'last_run_reason': 'backup: 1 errors'}, 'failed', 'backup: 1 errors'),
 ])
 def test_eln_backup_states(make_client, fields, state, reason):
     e = dash.eln_backup_entries({'Atlas': [eln_row('2026-12-11T07:00:00Z', **fields)]}, now=ELN_NOW)[0]

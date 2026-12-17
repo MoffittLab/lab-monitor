@@ -362,15 +362,16 @@ change; the Dashboard reads it from `GET /api/data/<system>/eln_backup`.
 | `last_run_started`, `last_run_finished`, `last_run_minutes` | The last run (UTC) |
 | `last_run_status`, `last_run_reason` | `ok` or `failed`, and a short reason (e.g. `check: 3 missing`) |
 | `backup_status`, `verify_status` | Each step's own result (`ok`, `failed`, `not run`) |
-| `files_new`, `files_replaced`, `files_removed`, `files_archived`, `errors` | What the backup's sync did; replaced and removed files' old copies are archived |
+| `files_new`, `files_replaced`, `files_removed`, `files_archived`, `errors` | What the backup's sync did; replaced and removed files' old copies are archived; `errors` counts each failing file once |
+| `warnings`, `last_run_warning` | Warnings of a run (they don't fail it), and a short clause of their kinds and counts (e.g. `1 file too large to export`), never a file name |
 | `checksum_mode`, `checksums_checked`, `checksums_matched` | The check's read-back of Google's MD5s (`last run + sample` weekly, `all` monthly) |
 | `total_bytes`, `drive_bytes`, `dupl_bytes`, `arch_bytes`, `stored_files`, `drive_files` | The backup's size on its share, and the number of files on the Drive |
 | `last_ok`, `last_full_check` | The last run with both steps OK, and the last full checksum pass |
 | `status_written`, `version` | When the job wrote the file, and its code version |
 
 Missing values are left out (never 0). The Dashboard shows one chip per file in a "Backups" row of the
-strip: ⚠ when the last run ended more than `eln_backup_stale_days` (8) ago or the file isn't readable,
-✖ when the last run failed.
+strip: ⚠ when the last run ended more than `eln_backup_stale_days` (8) ago, the file isn't readable, or
+an OK run gave warnings (the chip shows `last_run_warning`), ✖ when the last run failed.
 
 ---
 

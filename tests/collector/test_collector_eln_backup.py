@@ -48,8 +48,19 @@ def test_status_file_becomes_a_flat_payload(eln, tmp_path):
     assert 'last_run_reason' not in p                  # null in the file: left out, never ""
     # a single-drive status has no drive count; the fields are left out, not zeroed
     assert 'drives_total' not in p and 'drives_ok' not in p
+    assert 'warnings' not in p and 'last_run_warning' not in p     # older status files: absent
     # flat: every value is a number or a string (charts and the Manager's wide table)
     assert all(isinstance(v, (int, float, str)) for v in p.values())
+
+
+def test_warnings_are_passed_on(eln, tmp_path):
+    doc = json.loads(json.dumps(STATUS))
+    doc['last_run'].update(warnings=1, warning='1 file too large to export')
+    p = eln.read_status(write(tmp_path / 'status.json', doc))
+    assert (p['warnings'], p['last_run_warning']) == (1, '1 file too large to export')
+    doc['last_run'].update(warnings=0, warning=None)
+    p = eln.read_status(write(tmp_path / 'status.json', doc))
+    assert p['warnings'] == 0 and 'last_run_warning' not in p
 
 
 # What moffitt-ai-tools' workspace-backup.py writes (schema 2: many drives, with a drive count)

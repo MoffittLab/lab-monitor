@@ -1006,12 +1006,13 @@ ELN_BACKUP_TTL   = 600
 ELN_BACKUP_ROWS  = 10            # newest rows read per system (several status files)
 ELN_BACKUP_STALE_DAYS = 8        # a weekly job: warn when the last run is older
 ELN_BACKUP_NUMBERS = ('last_run_minutes', 'files_new', 'files_replaced', 'files_removed',
-                      'files_archived', 'errors', 'checksums_checked', 'checksums_matched',
+                      'files_archived', 'errors', 'warnings', 'checksums_checked', 'checksums_matched',
                       'total_bytes', 'drive_bytes', 'dupl_bytes', 'arch_bytes', 'stored_files',
                       'drive_files', 'drives_total', 'drives_ok')
 ELN_BACKUP_STRINGS = {'backup_name': 64, 'source_path': 200, 'source_status': 16,
                       'source_error': 200, 'last_run_started': 40, 'last_run_finished': 40,
-                      'last_run_status': 16, 'last_run_reason': 200, 'backup_status': 16,
+                      'last_run_status': 16, 'last_run_reason': 200, 'last_run_warning': 200,
+                      'backup_status': 16,
                       'verify_status': 16, 'checksum_mode': 32, 'last_ok': 40,
                       'last_full_check': 40, 'timestamp': 40, 'version': 200}
 _eln_last_good = {}              # path -> rows of the last good answer
@@ -1055,7 +1056,8 @@ def fetch_eln_backups(names) -> dict:
 
 
 def eln_backup_state(entry: dict, now: float, stale_days: float) -> tuple:
-    """('ok' | 'warning' | 'failed', reason or None) of one backup."""
+    """('ok' | 'warning' | 'failed', reason or None) of one backup. warning: the status file
+    isn't readable, the last run is overdue or of unknown result, or it gave warnings."""
     if entry.get('source_status') != 'ok':
         why = entry.get('source_error')
         return 'warning', f"status file {entry.get('source_status') or 'unknown'}" + (f": {why}" if why else '')
@@ -1072,6 +1074,12 @@ def eln_backup_state(entry: dict, now: float, stale_days: float) -> tuple:
         return 'warning', f"no backup for {n} day{'s' if n != 1 else ''}"
     if entry.get('last_run_status') != 'ok':
         return 'warning', 'result of the last run unknown'
+    # an OK run that gave warnings (e.g. a file too large to export, left out of the backup):
+    # the job's own short clause, kinds and counts only
+    n = entry.get('warnings')
+    if n:
+        k = int(n)
+        return 'warning', entry.get('last_run_warning') or f"{k} warning{'s' if k != 1 else ''}"
     return 'ok', None
 
 
