@@ -999,10 +999,12 @@ def _clean_usage(resp: dict, entry: dict) -> dict:
 # The Manager stores eln_backup like any type it doesn't interpret, so it is
 # read from each system's history, GET /api/data/<system>/eln_backup (newest
 # first), at most every ELN_BACKUP_TTL seconds.  A system that never sent one
-# answers with no rows; a failed call keeps the last good answer.
+# answers with no rows; a failed call keeps the last good answer.  The TTL is
+# short so a finished backup (whose job sends its status at once) shows within
+# about a minute; each read is one small query per system.
 # ---------------------------------------------------------------------------
 
-ELN_BACKUP_TTL   = 600
+ELN_BACKUP_TTL   = 60
 ELN_BACKUP_ROWS  = 10            # newest rows read per system (several status files)
 ELN_BACKUP_STALE_DAYS = 8        # a weekly job: warn when the last run is older
 ELN_BACKUP_NUMBERS = ('last_run_minutes', 'files_new', 'files_replaced', 'files_removed',

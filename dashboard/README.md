@@ -185,7 +185,7 @@ restarts both, which clears the caches.
 | "Disk scan N h ago (expected daily)" in amber | The disk snapshot is older than `disk_stale_hours` |
 | "N folder(s) timed out / could not be scanned" | The collector couldn't measure those folders in the last scan. They are left out, not shown as 0. |
 | `—` | Not measured. The collector couldn't read this value; it isn't zero. |
-| "Backups" row: ELN backup chip | The lab's ELN backup, as reported by `collector.py --mode eln_backup` on the machine that runs it: last run, OK / FAILED, files new / removed / replaced, size. Hover for the check's checksums, the last good run and the last full checksum pass. Read from the Manager every 10 minutes. |
+| "Backups" row: ELN backup chip | The lab's ELN backup, as reported by `collector.py --mode eln_backup` on the machine that runs it: last run, OK / FAILED, files new / removed / replaced, size. Hover for the check's checksums, the last good run and the last full checksum pass. Read from the Manager every minute. |
 | ELN backup chip amber with ⚠ | The last run is older than `eln_backup_stale_days` (8): the weekly job didn't run, or its status didn't reach the Manager. Also when the status file is missing or unreadable. |
 | ELN backup chip red with ✖ | The last run failed; the chip says why (e.g. "backup: 2 errors", "check: 3 missing"). Details in `runs\` and `logs\` of the backup folder. |
 

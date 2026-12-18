@@ -1591,7 +1591,7 @@ def test_eln_backup_stale_days_is_configurable(make_client, monkeypatch):
     assert (e['state'], e['state_reason']) == ('warning', 'no backup for 1 day')
 
 
-def test_eln_backup_read_every_ten_minutes_and_kept_through_a_failure(make_client, monkeypatch):
+def test_eln_backup_read_every_minute_and_kept_through_a_failure(make_client, monkeypatch):
     clock = FakeClock()
     monkeypatch.setattr(dash, '_monotonic', clock)
     monkeypatch.setattr(dash, '_now', lambda: ELN_NOW)
@@ -1599,10 +1599,10 @@ def test_eln_backup_read_every_ten_minutes_and_kept_through_a_failure(make_clien
     client, fake = make_client(routes=routes)
     path = '/api/data/Atlas/eln_backup'
     assert len(client.get('/api/data').get_json()['eln_backups']) == 1
-    clock.now += 31                                   # past the /api/data cache, within the 600 s
+    clock.now += 31                                   # past the /api/data cache, within the 60 s
     client.get('/api/data')
     assert fake.count(path) == 1
-    clock.now += 600                                  # due again; the Manager call fails
+    clock.now += 60                                   # due again; the Manager call fails
     routes[path] = requests.exceptions.ConnectionError('down')
     body = client.get('/api/data').get_json()
     assert fake.count(path) == 2
