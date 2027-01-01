@@ -428,3 +428,19 @@ def test_total_timeout_default_counts_scan_paths(tmp_path, collector, config, mo
     monkeypatch.setattr(collector.sys, 'platform', 'linux')
     collector.collect_disk_usage(config, logging.getLogger('test'))
     assert 495 < seen['budget'] <= 500
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows drive letters')
+@pytest.mark.parametrize('scan_paths', [['{d}/*'], ['{d}\\*'], []], ids=['slash', 'backslash', 'volumes-only'])
+def test_drive_root_is_scanned_not_the_current_folder(collector, monkeypatch, tmp_path, scan_paths):
+    # "E:" alone is the process's current folder on E:
+    (tmp_path / 'only-in-the-current-folder').mkdir()
+    monkeypatch.chdir(tmp_path)
+    drive = os.path.splitdrive(str(tmp_path))[0]
+    seen = []
+    monkeypatch.setattr(collector, 'scan_folders', lambda todo, **kw: seen.extend(todo)
+                        or {'sizes': {}, 'timed_out': [], 'errors': []})
+    collector._measure_scan_paths([p.format(d=drive) for p in scan_paths], [drive], {}, 'windows', 10, 10,
+                                  logging.getLogger('test'))
+    assert seen and all(p.startswith(drive + '\\') for p in seen)
+    assert not any('only-in-the-current-folder' in p for p in seen)

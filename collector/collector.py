@@ -423,6 +423,17 @@ def _path_key(path: str) -> str:
     return key.rstrip('\\/') or key
 
 
+def _scan_root(path: str) -> str:
+    """
+    Normalised path of a folder to list or measure. A bare Windows drive
+    ("E:", also what "E:/*" leaves) gets its backslash: "E:" alone is the
+    process's current folder on that drive, and its subfolders would be
+    named "E:Alice" instead of "E:\\Alice".
+    """
+    path = os.path.normpath(path)
+    return path + os.sep if os.name == 'nt' and len(path) == 2 and path[1] == ':' else path
+
+
 def _measure_volumes(volumes: list, logger: logging.Logger) -> tuple:
     """
     Volume capacity (used / free / total) via shutil for each volume.
@@ -524,7 +535,7 @@ def _measure_scan_paths(scan_paths: list, volumes: list, volume_used: dict, nas_
         # Legacy fallback: one level deep in each volume
         logger.info("No scan_paths configured — falling back to one level deep in each volume.")
         for vol in volumes:
-            vol_normalized = os.path.normpath(vol)
+            vol_normalized = _scan_root(vol)
             if not os.path.isdir(vol_normalized):
                 logger.warning(f"Volume does not exist: {vol_normalized}")
                 continue
@@ -540,7 +551,7 @@ def _measure_scan_paths(scan_paths: list, volumes: list, volume_used: dict, nas_
             try:
                 spec = spec.strip()
                 # Normalize path separators for cross-platform compatibility
-                spec_normalized = os.path.normpath(spec)
+                spec_normalized = _scan_root(spec)
                 
                 # Detect glob pattern: may end with /* (forward slash) or \* (backslash)
                 # Check BEFORE normalization to handle both Windows and Unix styles
@@ -554,7 +565,7 @@ def _measure_scan_paths(scan_paths: list, volumes: list, volume_used: dict, nas_
                         root = root[:-2]  # Remove the separator + asterisk
                     elif root.endswith('/*'):
                         root = root[:-2]  # Remove the / + asterisk (in case normpath didn't convert)
-                    root = os.path.normpath(root)
+                    root = _scan_root(root)
                     logger.info(f"Scanning subfolders of: {root}")
                     # Checked before any stat(): e.g. an NFS /home (dead server = hang)
                     refusal = disk_usage.scan_root_refusal(root)
