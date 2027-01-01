@@ -604,7 +604,8 @@ body {
 }
 
 .metric-item[data-metric],
-.volume-btn[data-volume] {
+.volume-head[data-drive],
+.volume-history[data-volume] {
     cursor: pointer;
 }
 
@@ -942,14 +943,10 @@ body {
 .cold-3y { background: #5d6d7e; }
 .cold-1y { background: #aeb6bf; }
 
-/* Owner lists: a folder's (opened from its cold bar) and the device's top users */
-.folder-owners,
-.owner-list {
+/* A folder's file owners (opened from its cold bar) */
+.folder-owners {
     font-size: 12px;
     padding: 4px 8px;
-}
-
-.folder-owners {
     background: white;
     border-radius: 4px;
     margin: 2px 0 6px;
@@ -968,12 +965,6 @@ body {
 .owner-cold {
     text-align: right;
     color: #666;
-}
-
-.owners-more {
-    font-size: 11px;
-    color: var(--secondary);
-    padding-top: 4px;
 }
 
 /* Responsive */
@@ -1040,6 +1031,77 @@ body {
 .volume-btn-usage {
     font-size: 12px;
     color: #555;
+    text-align: right;
+}
+
+.volume-btn-label {
+    gap: 8px;
+}
+
+.volume-btn-name,
+.volume-free {
+    white-space: nowrap;
+}
+
+.volume-caret {
+    color: #7f8c8d;
+}
+
+.volume-head:hover .volume-btn-name {
+    color: var(--secondary);
+}
+
+.storage-totals {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--primary);
+    margin-bottom: 6px;
+}
+
+/* A drive's top users, and what opens below it */
+.volume-users,
+.volume-empty {
+    font-size: 12px;
+    color: #555;
+    margin-top: 6px;
+    overflow-wrap: anywhere;
+}
+
+.top-user {
+    font-weight: 600;
+}
+
+.top-user-size {
+    font-weight: 400;
+    white-space: nowrap;
+}
+
+.volume-actions {
+    text-align: right;
+    margin: 6px 0;
+}
+
+.volume-history {
+    display: inline-block;
+    font-size: 11px;
+    padding: 2px 8px;
+    color: var(--secondary);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+}
+
+.volume-history:hover {
+    background: var(--light);
+}
+
+.folder-path {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.folder-parent {
+    font-weight: 400;
+    color: #7f8c8d;
 }
 
 /* Chart Callout */

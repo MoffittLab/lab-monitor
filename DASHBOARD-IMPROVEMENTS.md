@@ -9,7 +9,7 @@ This file describes what the history charts do **now**. For configuration and op
 
 ## What Works
 
-- Click any metric tile (CPU, RAM, uptime, bandwidth, GPU, VRAM, Disk I/O) or volume bar on a card to open its history chart. With a Manager of the usage-metrics release also: a user's CPU, Cores, RAM or GPU cell (that user's history, `entity=<user>`), a Connected service chip (`<svc>_clients`), a disk temperature chip (`storage_health`), and a storage owner (`storage_breakdown` `owner/<owner>/bytes`, opening on "All Available").
+- Click any metric tile (CPU, RAM, uptime, bandwidth, GPU, VRAM, Disk I/O) or a drive's History button (click the drive to open it) on a card to open its history chart. With a Manager of the usage-metrics release also: a user's CPU, Cores, RAM or GPU cell (that user's history, `entity=<user>`), a Connected service chip (`<svc>_clients`), and a disk temperature chip (`storage_health`).
 - **Plotly.js 1.58.5**, loaded from the CDN at a pinned version with a Subresource Integrity hash. This is the same version the retired `plotly-latest` URL used to serve, so the chart API didn't change. Zoom, pan, autoscale and reset come from the Plotly mode bar.
 - **Time ranges:** "Last 24h", "Last 7d", "Last 30d", "Last 90d", "Last 1y", "All Available" and a custom From/To date range. The active range button is highlighted. A custom range with From after To is rejected with a message.
   - Metric charts open on the last 24 hours. Volume charts open on "All Available", because disk scans are daily.

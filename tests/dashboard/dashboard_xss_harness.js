@@ -85,8 +85,10 @@ function hostileSystem(deviceType) {
             volumes: [
                 { path: P, usage_bytes: CSS, total_bytes: '100', usage_formatted: P, total_formatted: P },
                 { path: P, usage_bytes: P, usage_formatted: P },
+                { path: '/', usage_bytes: 5, total_bytes: 10, free_bytes: CSS },
             ],
-            folders: [{ path: P, usage_bytes: P, usage_formatted: P }, { path: P, usage_bytes: CSS }],
+            folders: [{ path: P, usage_bytes: P, usage_formatted: P }, { path: P, usage_bytes: CSS },
+                      { path: '/' + P + '/' + P, usage_bytes: 5 }, { path: '/x/' + P, usage_bytes: CSS }],
             timed_out: [P, P, P, P],
             errors: [P],
         },
@@ -131,8 +133,8 @@ function hostileSystem(deviceType) {
 
 const ALLOWED_TAGS  = new Set(['div', 'span']);
 const ALLOWED_ATTRS = new Set(['class', 'style', 'title', 'data-metric', 'data-volume',
-                               'data-type', 'data-entity', 'data-folder', 'data-expand']);
-const DATA_TYPES    = new Set(['user_metrics', 'sessions', 'storage_health', 'storage_breakdown']);
+                               'data-type', 'data-entity', 'data-folder', 'data-drive']);
+const DATA_TYPES    = new Set(['user_metrics', 'sessions', 'storage_health']);
 const TAG_RE = /<\/?([a-zA-Z0-9]+)((?:\s+[a-zA-Z-]+="[^"]*")*)\s*>/y;
 
 function checkMarkup(out, label) {
@@ -154,13 +156,8 @@ function checkMarkup(out, label) {
             check(ALLOWED_ATTRS.has(name), `${label}: unexpected attribute ${name}="${value}"`);
             if (name === 'style') check(/^width:\d+(\.\d+)?%$/.test(value), `${label}: unsafe style "${value}"`);
             if (name === 'class') check(/^[a-z0-9 -]*$/.test(value), `${label}: unexpected class "${value}"`);
-            // Storage-owner charts name the owner in the field (escaped); every other field is an identifier
-            if (name === 'data-metric') {
-                check(attrs['data-type'] === 'storage_breakdown' ? /^owner\/.+\/bytes$/.test(value) : /^[a-z0-9_]+$/.test(value),
-                      `${label}: unexpected data-metric "${value}"`);
-            }
+            if (name === 'data-metric') check(/^[a-z0-9_]+$/.test(value), `${label}: unexpected data-metric "${value}"`);
             if (name === 'data-type')   check(DATA_TYPES.has(value), `${label}: unexpected data-type "${value}"`);
-            if (name === 'data-expand') check(value === 'owners', `${label}: unexpected data-expand "${value}"`);
             check(!/[<>'`]/.test(value), `${label}: unescaped character in ${name}="${value}"`);
         }
         i = lt + m[0].length;
@@ -183,6 +180,15 @@ for (const type of ['server', 'nas', P]) {
         checkMarkup(ctx.buildSummaryButtonHtml(P, hostileSystem(type), st), `strip[${type.slice(0, 6)}/${st.state}]`);
     }
 }
+// The same card with its drive open (folder list, History button)
+ctx.__P = P;
+vm.runInContext("openVolumes.add(__P + '\\0' + __P); openVolumes.add(__P + '\\0/');", ctx);
+{
+    const openCard = ctx.buildSystemCardHtml(P, hostileSystem('server'), STATES[0]);
+    checkMarkup(openCard, 'card with an open drive');
+    check(openCard.includes('volume-history'), 'hostile drive is open');
+}
+vm.runInContext('openVolumes.clear();', ctx);
 
 // --- unit checks of the helpers ---
 check(ctx.escapeHtml(`&<>"'`) === '&amp;&lt;&gt;&quot;&#39;', 'escapeHtml must escape & < > " \'');
@@ -252,7 +258,7 @@ const okMetrics = extra => Object.assign({ timestamp: isoAgo(1), cpu_percent: 10
     // A CURRENT/OLD Manager's data: none of the new sections, nothing new on the card
     const plain = card({ metrics: okMetrics({}), users: [{ username: 'alice', cpu_percent: 1, ram_bytes: 5 }],
                          disk: { timestamp: isoAgo(60), volumes: [], folders: [{ path: '/volume1/Lab', usage_bytes: 5 }] } });
-    for (const marker of ['Disk I/O', 'Connected', 'Top storage users', 'health-pill', 'I/O wait', 'gpu-users',
+    for (const marker of ['Disk I/O', 'Connected', 'top-user', 'health-pill', 'I/O wait', 'gpu-users',
                           'usage-line', 'cold-bar', 'metric-note', 'users-gpu', 'session-chip']) {
         check(!plain.includes(marker), `no data -> no "${marker}" on the card`);
     }
@@ -270,8 +276,6 @@ const okMetrics = extra => Object.assign({ timestamp: isoAgo(1), cpu_percent: 10
           'no health glyph without storage health');
     // Empty optional sections render nothing either
     check(!card({ metrics: okMetrics({}), sessions: { summary: {}, sessions: [] } }).includes('Connected'), 'empty sessions hidden');
-    check(!card({ breakdown: { device: { owners: [] }, folders: [] } }).includes('Top storage users'), 'no owners -> hidden');
-    check(!card({ breakdown: { device: { owners: null } } }).includes('Top storage users'), 'owners not collected -> hidden');
 }
 {
     // CPU: 1-s sample vs interval average; I/O wait only when measured
@@ -458,11 +462,11 @@ const okMetrics = extra => Object.assign({ timestamp: isoAgo(1), cpu_percent: 10
     setFeatures({});
 }
 {
-    // Storage owners: cold bars (Appendix A.5 numbers), null cold -> no bar, top 5 then all
+    // Cold bars (Appendix A.5 numbers), null cold -> no bar; a folder's file owners
     const disk = { timestamp: isoAgo(60), volumes: [],
                    folders: [{ path: '/volume1/Lab', usage_bytes: 5000 }, { path: '/volume1/Other', usage_bytes: 10 },
                              { path: '/volume1/Win', usage_bytes: 7 }] };
-    const owners = ['jeff', 'a', 'b', 'c', 'd', 'e', 'f'].map((o, i) => ({ owner: o, bytes: 4000 - i * 100, cold_1y_bytes: 2500 }));
+    const owners = [{ owner: 'jeff', bytes: 4000, cold_1y_bytes: 2500 }];
     const breakdown = { timestamp: isoAgo(60), owner_source: 'posix_uid', cold_thresholds_days: [365, 1095],
         folders: [{ path: '/volume1/Lab', folder_owner: 'jeff', bytes: 5000, files: 120, cold_1y_bytes: 3000, cold_3y_bytes: 1000,
                     top_owner: 'jeff', top_owner_bytes: 4000 },
@@ -475,29 +479,76 @@ const okMetrics = extra => Object.assign({ timestamp: isoAgo(1), cpu_percent: 10
     check(c.includes('Not modified ≥1y: 2.93 KiB (60%) · ≥3y 1000 B · top owner jeff (80%) · folder owner jeff · click for owners'),
           'cold tooltip: ' + c);
     check(c.includes('data-folder="/volume1/Lab"'), 'cold bar opens the folder owner list');
-    check(c.includes('Top storage users (scanned folders)') && (c.match(/class="owner-row"/g) || []).length === 5
-          && c.includes('>+2 more<') && !c.includes('3 other owners'), 'top 5 owners: ' + c);
-    check(c.includes('data-type="storage_breakdown" data-metric="owner/jeff/bytes"'), 'owner opens its history');
-    check(c.includes('3.91 KiB (80%)') && c.includes('63% ≥1y'), 'owner size and cold share');
-    vm.runInContext("expandedOwners.add('Tri');", ctx);
-    const open = ctx.buildSystemCardHtml('Tri', { device_type: 'nas', disk, breakdown }, STATES[0]);
-    check((open.match(/class="owner-row"/g) || []).length === 7 && open.includes('Show fewer') && open.includes('3 other owners'),
-          'expanded owner list');
-    vm.runInContext("expandedOwners.clear(); folderOwners.set('Tri\\0/volume1/Lab', { state: 'ok', total: 5000, " +
+    check(!c.includes('owner-row') && !c.includes('Top storage users'), 'no device-wide owner ranking: ' + c);
+    vm.runInContext("folderOwners.set('Tri\\0/volume1/Lab', { state: 'ok', total: 5000, " +
                     "owners: [{ owner: 'LAB\\\\jeff', bytes: 4000, cold_1y_bytes: 2500 }], other: { owner_count: 3, bytes: 1000 } });", ctx);
     const fo = ctx.buildSystemCardHtml('Tri', { device_type: 'nas', disk, breakdown }, STATES[0]);
-    check(fo.includes('class="folder-owners"') && fo.includes('title="LAB\\jeff">jeff') && fo.includes('3 other owners'), 'folder owner list: ' + fo);
+    check(fo.includes('class="folder-owners"') && fo.includes('title="LAB\\jeff">jeff') && fo.includes('3 other owners')
+          && fo.includes('3.91 KiB (80%)') && fo.includes('63% ≥1y'), 'folder owner list: ' + fo);
     vm.runInContext("folderOwners.clear();", ctx);
     // Windows in v1: cold data without owners - a bar, but nothing to click and no owner list
     const win = Object.assign({}, breakdown, { owner_source: 'none', device: Object.assign({}, breakdown.device, { owners: null }) });
     const wc = ctx.buildSystemCardHtml('W', { device_type: 'server', disk, breakdown: win }, STATES[0]);
-    check(wc.includes('cold-bar') && !wc.includes('data-folder') && !wc.includes('Top storage users'), 'no owners on Windows');
+    check(wc.includes('cold-bar') && !wc.includes('data-folder'), 'no owners on Windows');
     check(ctx.folderOwnersFrom({ folders: [{ path: '/x', bytes: 5, owners: [{ owner: 'a', bytes: 1 }, { owner: 'b', bytes: 3 }, 'junk'] }] }, '/x')
              .owners.map(o => o.owner).join() === 'b,a', 'folder owners from the proxy answer, largest first');
 }
 {
+    // Drives: totals, each drive's own top users, its folder list when open
+    const disk = { timestamp: isoAgo(60),
+        volumes: [{ path: 'E:', usage_bytes: 600, total_bytes: 1000, free_bytes: 400 },
+                  { path: 'F:', usage_bytes: 950, total_bytes: 1000, free_bytes: 50 },
+                  { path: 'G:', usage_bytes: 10, total_bytes: 1000, free_bytes: 990 }],
+        folders: [{ path: 'E:\\Users\\Bob', usage_bytes: 60 }, { path: 'E:\\Users\\Alice', usage_bytes: 300 },
+                  { path: 'F:\\Alice', usage_bytes: 9 }, { path: 'X:\\Stray', usage_bytes: 1 }] };
+    const render = () => ctx.buildSystemCardHtml('Atl', { device_type: 'server', disk }, STATES[0]);
+    const closed = render();
+    check(closed.includes('1.52 KiB of 2.93 KiB used · 1.41 KiB free'), 'storage totals: ' + closed);
+    check((closed.match(/data-drive="/g) || []).length === 3 && closed.includes('<span class="volume-free">400 B free</span>'), 'a row per drive');
+    check(closed.includes('Alice <span class="top-user-size">300 B</span></span> · <span class="top-user">Bob')
+          && closed.includes('Alice <span class="top-user-size">9 B</span>'), 'top users counted per drive: ' + closed);
+    check(!closed.includes('data-volume') && !closed.includes('E:\\Users\\Bob'), 'folders and History only when open');
+    check(closed.includes('Other folders') && closed.includes('X:\\Stray'), 'folders on no reported drive are still listed');
+    ctx.toggleVolume('Atl', 'E:');
+    const open = render();
+    check(open.includes('data-volume="E:"') && !open.includes('data-volume="F:"'), 'only the clicked drive opens');
+    check(open.indexOf('title="E:\\Users\\Alice"') > 0
+          && open.indexOf('title="E:\\Users\\Alice"') < open.indexOf('title="E:\\Users\\Bob"'), 'largest folder first');
+    check(open.includes('300 B (50%)') && open.includes('<span class="folder-parent">in Users</span>'), 'share of the drive, location: ' + open);
+    check(!ctx.buildSystemCardHtml('Other', { device_type: 'server', disk }, STATES[0]).includes('data-volume'), 'open state is per system');
+    ctx.toggleVolume('Atl', 'E:');
+    ctx.toggleVolume('Atl', 'G:');
+    check(render().includes('No scanned folders on this drive'), 'drive without scanned folders');
+    ctx.toggleVolume('Atl', 'G:');
+    check(render() === closed, 'second click closes');
+}
+{
+    // groupFoldersByVolume: per-drive tallies, path forms, nesting, mounts
+    const group = (vols, sizes) => {
+        const g = ctx.groupFoldersByVolume(vols.map(path => ({ path })),
+                                           Object.entries(sizes).map(([path, usage_bytes]) => ({ path, usage_bytes })));
+        const out = { unplaced: g.unplaced.map(r => r.name) };
+        for (const [path, { folders, topUsers }] of g.byVolume) {
+            out[path] = { top: topUsers.map(u => `${u.name}=${u.bytes}`).join(), rows: folders.map(r => `${r.name}@${r.parent}`).join() };
+        }
+        return out;
+    };
+    const same = (got, want, what) => check(JSON.stringify(got) === JSON.stringify(want), `${what}: ${JSON.stringify(got)}`);
+    const win = group(['D:', 'E:', 'F:'], { 'E:\\Users\\Alice': 300, 'e:/Data/alice': 50, 'E:\\Users\\Bob': 200,
+        'E:\\Users\\Carol': 100, 'E:\\Users\\Dan': 90, 'F:\\Alice': 7, 'G:\\Eve': 5 });
+    same(win['E:'].top, 'Alice=350,Bob=200,Carol=100', 'one name on a drive added up in any case and slash, top 3');
+    same(win['F:'], { top: 'Alice=7', rows: 'Alice@' }, 'each drive has its own tally');
+    same(win['D:'], { top: '', rows: '' }, 'drive with nothing scanned');
+    same(win.unplaced, ['G:\\Eve'], 'folder on no reported drive');
+    const nas = group(['/volume1', '/volume10'], { '/volume1/Lab': 80, '/volume1/Lab/Ann': 60, '/volume1/Zed': 10,
+                                                   '/volume1/zed': 1, '/volume1/Null': null, '/volume10/Bob': 5 });
+    same(nas['/volume1'], { top: 'Lab=80,Zed=10,zed=1', rows: 'Lab@,Ann@Lab,Zed@,zed@,Null@' }, 'nested folder listed, not counted twice');
+    same(nas['/volume10'].top, 'Bob=5', '/volume10 is not in /volume1');
+    const lin = group(['/', '/mnt/data'], { '/home/alice': 3, '/mnt/data/bob': 4 });
+    same([lin['/'], lin['/mnt/data']], [{ top: 'alice=3', rows: 'alice@home' }, { top: 'bob=4', rows: 'bob@' }], 'innermost Linux mount');
+}
+{
     // Chart labels for items without a .metric-label
-    check(ctx.chartLabelFor('owner/LAB\\jeff/bytes', 'storage_breakdown', null) === 'jeff storage (scanned folders)', 'owner label');
     check(ctx.chartLabelFor('disk_sata1_temperature_c', 'storage_health', null) === 'Disk sata1 temperature', 'disk temp label');
     check(ctx.chartLabelFor('smb_clients', 'sessions', null) === 'SMB clients', 'sessions label');
     check(ctx.chartLabelFor('cpu_cores', 'user_metrics', 'LAB\\alice') === 'alice — CPU cores', 'user label');

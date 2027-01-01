@@ -133,7 +133,7 @@ const chart = {
 let managerFeatures = {};
 
 // Expanded parts of the cards, kept across refreshes
-const expandedOwners = new Set();   // systems whose full "Top storage users" list is open
+const openVolumes    = new Set();   // "system\0volume" -> drives whose folder list is open
 const folderOwners   = new Map();   // "system\0path" -> owner list loaded from a folder's cold-data bar
 
 // Which part of each system a Manager endpoint supplies (app.py
@@ -160,7 +160,6 @@ const SERVER_ONLY_SECTIONS = new Set(['users', 'usage']);
 const SESSIONS_AGED_MS = 15 * 60 * 1000;   // greyed out, "as of hh:mm"
 const SESSIONS_HIDE_MS = 60 * 60 * 1000;   // list hidden, "not reported since ..."
 const HEALTH_STALE_MS  = 3 * 3600 * 1000;  // health line marked stale (hourly heartbeat missed 3 times)
-const OWNERS_SHOWN     = 5;                // "Top storage users" rows shown before the +N more toggle
 
 // -------------------------------------------------------------------------
 // Init
@@ -218,10 +217,6 @@ function setupCardClicks() {
             return;
         }
 
-        if (e.target.closest('[data-expand]')) {
-            toggleOwnerList(system);
-            return;
-        }
         const folderEl = e.target.closest('[data-folder]');
         if (folderEl) {
             toggleFolderOwners(system, folderEl.dataset.folder);
@@ -245,9 +240,12 @@ function setupCardClicks() {
         const volumeEl = e.target.closest('[data-volume]');
         if (volumeEl) {
             const volume = volumeEl.dataset.volume;
-            const label  = volumeEl.querySelector('.volume-btn-name')?.textContent || volume;
-            showVolumeChart(system, volume, label);
+            showVolumeChart(system, volume, volumeLabel(volume));
+            return;
         }
+
+        const driveEl = e.target.closest('[data-drive]');
+        if (driveEl) toggleVolume(system, driveEl.dataset.drive);
     });
 }
 
@@ -892,14 +890,26 @@ function addCloseButton(card) {
     header.appendChild(btn);
 }
 
+// Map(list -> scrollTop). A drive's folder list goes by its drive, the others
+// by their order, so opening one drive doesn't shift another's position.
+function scrollableLists(card) {
+    const lists = new Map();
+    let n = 0;
+    for (const el of card.querySelectorAll('.folder-list, .user-list')) {
+        const head = el.closest('.volume-btn')?.querySelector('[data-drive]');
+        lists.set(head ? 'drive ' + head.dataset.drive : 'list ' + n++, el);
+    }
+    return lists;
+}
+
 function saveScrollPositions(card) {
-    return [...card.querySelectorAll('.folder-list, .user-list')].map(el => el.scrollTop);
+    return new Map([...scrollableLists(card)].map(([key, el]) => [key, el.scrollTop]));
 }
 
 function restoreScrollPositions(card, positions) {
-    card.querySelectorAll('.folder-list, .user-list').forEach((el, i) => {
-        if (positions[i]) el.scrollTop = positions[i];
-    });
+    for (const [key, el] of scrollableLists(card)) {
+        if (positions.get(key)) el.scrollTop = positions.get(key);
+    }
 }
 
 function buildSystemCardHtml(systemName, sys, st) {
@@ -918,7 +928,6 @@ function buildSystemCardHtml(systemName, sys, st) {
     const diskCls     = staleClass('disk');
     const sessionsCls = staleClass('sessions');
     const healthCls   = staleClass('storage_health');
-    const ownersCls   = staleClass('breakdown');
     const usageCls    = staleClass('usage');
 
     const stateBannerHtml = buildStateBannerHtml(st);
@@ -930,8 +939,7 @@ function buildSystemCardHtml(systemName, sys, st) {
     const usersHtml       = isServer ? buildUsersHtml(sys.users || [], sys.metrics, usersCls, sys.usage, usageCls) : '';
     const healthHtml      = buildHealthHtml(sys.storage_health, healthCls);
     const diskHtml        = buildDiskHtml(sys.disk, diskCls, healthHtml, sys.breakdown, systemName);
-    const ownersHtml      = buildOwnersHtml(sys.breakdown, ownersCls, systemName);
-    const emptyHtml       = !sys.metrics && !sys.disk && !sessionsHtml && !healthHtml && !ownersHtml
+    const emptyHtml       = !sys.metrics && !sys.disk && !sessionsHtml && !healthHtml
                             && !(sys.unavailable || []).length
                           ? '<div class="folder-item">No data yet</div>' : '';
 
@@ -949,7 +957,6 @@ function buildSystemCardHtml(systemName, sys, st) {
         ${sessionsHtml}
         ${usersHtml}
         ${diskHtml}
-        ${ownersHtml}
         ${emptyHtml}
     `;
 }
@@ -1412,9 +1419,68 @@ function groupSessionRows(list) {
         (!a.user - !b.user) || a.user.localeCompare(b.user) || a.client.localeCompare(b.client));
 }
 
-// --- Storage sections: volume buttons, then shared folders ---
-// healthHtml (the storage-health line) goes at the top of the first storage
-// section; breakdown adds a cold-data bar to each folder it measured.
+const TOP_USERS_PER_VOLUME = 3;
+
+// The components of a folder or volume path: key for comparing (Windows
+// paths: either slash, any case), names as written. The first one is the
+// root: "E:", "/" or "//" (UNC).
+function pathParts(path) {
+    const windows = /^([A-Za-z]:|\\\\|\/\/)/.test(path);
+    const text    = windows ? path.replace(/\\/g, '/') : path;
+    const names   = text.split('/').filter(Boolean);
+    const root    = /^\/{0,2}/.exec(text)[0];
+    if (root) names.unshift(root);
+    return { key: windows ? names.map(n => n.toLowerCase()) : names, names, sep: windows ? '\\' : '/' };
+}
+
+// Folders grouped by the innermost volume that holds them:
+//   { byVolume: Map(volume path -> { folders, topUsers }), unplaced: folders on no volume }
+// A folder row is { f, name, parent }: its last component (the lab's folders
+// are named after their users) and where it is below the volume. topUsers are
+// that volume's largest folder names, [{ name, bytes }]: folders of one name
+// are added up, and a folder inside another measured folder, already part of
+// that one, is not counted again.
+function groupFoldersByVolume(volumes, folders) {
+    const join     = key => key.join('\0');
+    const byKey    = new Map();
+    const byVolume = new Map();
+    for (const v of volumes) {
+        const group = { folders: [], topUsers: [] };
+        byVolume.set(v.path, group);
+        byKey.set(join(pathParts(String(v.path ?? '')).key), { group, tally: new Map() });
+    }
+    const rows     = folders.map(f => ({ f, ...pathParts(String(f.path ?? '')) }));
+    const measured = new Set(rows.map(r => join(r.key)));
+    const unplaced = [];
+    for (const { f, key, names, sep } of rows) {
+        let depth = key.length;
+        while (depth > 0 && !byKey.has(join(key.slice(0, depth)))) depth--;
+        if (depth === 0) {
+            unplaced.push({ f, name: String(f.path ?? ''), parent: '' });
+            continue;
+        }
+        const { group, tally } = byKey.get(join(key.slice(0, depth)));
+        const name = names[names.length - 1];
+        group.folders.push({ f, name, parent: names.slice(depth, -1).join(sep) });
+        const bytes = toNumber(f.usage_bytes);
+        let counted = bytes === null || depth === key.length;
+        for (let i = depth + 1; i < key.length && !counted; i++) counted = measured.has(join(key.slice(0, i)));
+        if (counted) continue;
+        const user = key[key.length - 1];
+        if (!tally.has(user)) tally.set(user, { name, bytes: 0 });
+        tally.get(user).bytes += bytes;
+    }
+    for (const { group, tally } of byKey.values()) {
+        group.topUsers = [...tally.values()].sort((a, b) => b.bytes - a.bytes).slice(0, TOP_USERS_PER_VOLUME);
+    }
+    return { byVolume, unplaced };
+}
+
+// --- Storage section: totals, then one block per drive (volume) ---
+// Each drive shows used / total / free and its own top users; a click opens
+// the list of its folders and its History button. healthHtml (the
+// storage-health line) goes at the top; breakdown adds a cold-data bar to
+// each folder it measured.
 function buildDiskHtml(d, sectionCls = '', healthHtml = '', breakdown = null, systemName = '') {
     if (!d) {
         return healthHtml ? html`
@@ -1423,82 +1489,116 @@ function buildDiskHtml(d, sectionCls = '', healthHtml = '', breakdown = null, sy
                 ${healthHtml}
             </div>` : '';
     }
-    const scanHtml = healthHtml + buildDiskScanHtml(d);
-
-    // Volume buttons - one per volume, "volume1: XX of YY" + progress bar
-    let volHtml = '';
-    for (const vol of (d.volumes || [])) {
-        const path     = String(vol.path ?? '');
-        const volLabel = path.replace(/^\/(?=.)/, '');  // strip leading slash; Linux "/" stays "/"
-        const used     = toNumber(vol.usage_bytes);
-        const total    = toNumber(vol.total_bytes);
-        if (total !== null && total > 0) {
-            const pct    = used !== null ? Math.min(100, (used / total) * 100) : null;
-            const volCls = levelClass(pct, THRESHOLDS.disk);
-            volHtml += html`
-                <div class="volume-btn" data-volume="${escapeHtml(path)}">
-                    <div class="volume-btn-label">
-                        <span class="volume-btn-name">${escapeHtml(volLabel)}</span>
-                        <span class="volume-btn-usage">${formatBytes(used)} of ${formatBytes(total)}</span>
-                    </div>
-                    <div class="usage-bar ${volCls}">
-                        <div class="usage-fill" style="width:${fmtWidth(pct)}%"></div>
-                    </div>
-                </div>`;
-        } else {
-            // Fallback: no capacity data yet (older collector)
-            volHtml += html`
-                <div class="folder-item">
-                    <span class="folder-path">${escapeHtml(path)}</span>
-                    <span class="folder-size">${formatBytes(used)}</span>
-                </div>`;
-        }
-    }
-
-    // Shared folders only - sorted largest to smallest, all shown
+    const volumes = d.volumes || [];
     const folders = [...(d.folders || [])].sort(
         (a, b) => (toNumber(b.usage_bytes) || 0) - (toNumber(a.usage_bytes) || 0));
     const cold = new Map();    // folder path -> storage_breakdown folder entry
     if (breakdown && managerFeatures.breakdown !== false && Array.isArray(breakdown.folders)) {
         for (const bf of breakdown.folders) if (bf && typeof bf.path === 'string') cold.set(bf.path, bf);
     }
-    let folderHtml = '';
-    for (const f of folders) {
-        const coldHtml   = buildColdBarHtml(cold.get(f.path), breakdown);
-        const ownersHtml = buildFolderOwnersHtml(systemName, f.path);
-        folderHtml += html`
-            <div class="folder-item">
-                <span class="folder-path">${escapeHtml(f.path)}</span>
-                <span class="folder-size">${formatBytes(f.usage_bytes)}</span>
-                ${coldHtml}
-            </div>${ownersHtml}`;
-    }
+    const rowsHtml = (list, total) => list.map(
+        row => buildFolderRowHtml(row, total, cold.get(row.f.path), breakdown, systemName)).join('');
+    const { byVolume, unplaced } = groupFoldersByVolume(volumes, folders);
 
-    if (!volHtml && !folderHtml) {
-        return html`
-            <div class="card-section ${sectionCls}">
-                <div class="section-label">Storage</div>
-                ${scanHtml}
-            </div>`;
-    }
-
-    // The scan age/warnings go in whichever storage section comes first
-    const overviewHtml = volHtml ? html`
-        <div class="card-section ${sectionCls}">
-            <div class="section-label">Storage Overview</div>
-            ${scanHtml}
-            ${volHtml}
-        </div>` : '';
-    const folderScanHtml = volHtml ? '' : scanHtml;
-    const foldersHtml = folderHtml ? html`
+    const totalsHtml  = buildStorageTotalsHtml(d);
+    const scanHtml    = buildDiskScanHtml(d);
+    const volumesHtml = volumes.map(v => {
+        const open = openVolumes.has(systemName + '\0' + v.path);
+        const group = byVolume.get(v.path);
+        return buildVolumeHtml(v, group.topUsers, open, open ? rowsHtml(group.folders, toNumber(v.usage_bytes)) : '');
+    }).join('');
+    const unplacedLabelHtml = volumes.length ? '<div class="section-label">Other folders</div>' : '';
+    const unplacedRowsHtml  = rowsHtml(unplaced, null);
+    const unplacedHtml = unplaced.length
+        ? html`${unplacedLabelHtml}<div class="folder-list">${unplacedRowsHtml}</div>` : '';
+    return html`
         <div class="card-section ${sectionCls}">
             <div class="section-label">Storage</div>
-            ${folderScanHtml}
-            <div class="folder-list">
-                ${folderHtml}
+            ${totalsHtml}
+            ${healthHtml}
+            ${scanHtml}
+            ${volumesHtml}
+            ${unplacedHtml}
+        </div>`;
+}
+
+// "18.2 TiB of 27.0 TiB used · 8.8 TiB free" over the drives with a known capacity
+function buildStorageTotalsHtml(d) {
+    const { used, total } = sumVolumes({ disk: d });
+    if (!(total > 0)) return '';
+    let free = 0;
+    for (const v of d.volumes) {
+        const t = toNumber(v.total_bytes);
+        const u = toNumber(v.usage_bytes);
+        if (t > 0 && u !== null) free += toNumber(v.free_bytes) ?? Math.max(0, t - u);
+    }
+    return html`<div class="storage-totals">${formatBytes(used)} of ${formatBytes(total)} used · ${formatBytes(free)} free</div>`;
+}
+
+// "/volume1" -> "volume1"; "E:" and Linux "/" stay as they are
+function volumeLabel(path) {
+    return String(path ?? '').replace(/^\/(?=.)/, '');
+}
+
+// One drive: a clickable head (name, used, bar, free), then its top users, or
+// when open its History button and folder list (rowsHtml)
+function buildVolumeHtml(vol, topUsers, open, rowsHtml) {
+    const path  = String(vol.path ?? '');
+    const used  = toNumber(vol.usage_bytes);
+    const total = toNumber(vol.total_bytes);
+    const free  = toNumber(vol.free_bytes);
+    let usageHtml = html`<span class="volume-btn-usage">${formatBytes(used)}</span>`;
+    let barHtml   = '';        // no capacity data (older collector): no bar
+    if (total !== null && total > 0) {
+        const pct    = used !== null ? Math.min(100, (used / total) * 100) : null;
+        const volCls = levelClass(pct, THRESHOLDS.disk);
+        const freeHtml = free !== null ? html` · <span class="volume-free">${formatBytes(free)} free</span>` : '';
+        usageHtml = html`<span class="volume-btn-usage">${formatBytes(used)} of ${formatBytes(total)}${freeHtml}</span>`;
+        barHtml   = html`<div class="usage-bar ${volCls}"><div class="usage-fill" style="width:${fmtWidth(pct)}%"></div></div>`;
+    }
+
+    let bodyHtml;
+    if (open) {
+        const listHtml = rowsHtml ? html`<div class="folder-list">${rowsHtml}</div>`
+                                  : '<div class="volume-empty">No scanned folders on this drive</div>';
+        bodyHtml = html`
+            <div class="volume-actions"><span class="volume-history" data-volume="${escapeHtml(path)}">History</span></div>
+            ${listHtml}`;
+    } else {
+        const usersHtml = topUsers.map(u =>
+            html`<span class="top-user">${escapeHtml(u.name)} <span class="top-user-size">${formatBytes(u.bytes)}</span></span>`).join(' · ');
+        bodyHtml = usersHtml ? html`<div class="volume-users" title="Largest folders on this drive">${usersHtml}</div>` : '';
+    }
+    const caretHtml = open ? '▾' : '▸';
+    const openCls   = open ? 'open' : '';
+    const tip       = open ? 'Click to close the folder list' : 'Click for every folder on this drive';
+    return html`
+        <div class="volume-btn ${openCls}">
+            <div class="volume-head" data-drive="${escapeHtml(path)}" title="${escapeHtml(tip)}">
+                <div class="volume-btn-label">
+                    <span class="volume-btn-name"><span class="volume-caret">${caretHtml}</span> ${escapeHtml(volumeLabel(path))}</span>
+                    ${usageHtml}
+                </div>
+                ${barHtml}
             </div>
-        </div>` : '';
-    return overviewHtml + foldersHtml;
+            ${bodyHtml}
+        </div>`;
+}
+
+// One folder: name (and where it is, when not directly on the drive), size,
+// share of the drive's used space (total; null: none), cold-data bar, owners
+function buildFolderRowHtml({ f, name, parent }, total, coldEntry, breakdown, systemName) {
+    const bytes      = toNumber(f.usage_bytes);
+    const share      = total > 0 && bytes !== null ? ` (${(bytes / total * 100).toFixed(0)}%)` : '';
+    const parentHtml = parent ? html` <span class="folder-parent">in ${escapeHtml(parent)}</span>` : '';
+    const coldHtml   = buildColdBarHtml(coldEntry, breakdown);
+    const ownersHtml = buildFolderOwnersHtml(systemName, f.path);
+    return html`
+        <div class="folder-item">
+            <span class="folder-path" title="${escapeHtml(f.path)}">${escapeHtml(name)}${parentHtml}</span>
+            <span class="folder-size">${formatBytes(bytes)}${escapeHtml(share)}</span>
+            ${coldHtml}
+        </div>${ownersHtml}`;
 }
 
 // Disk snapshot age (flagged when older than diskStaleMs) plus folders the
@@ -1706,7 +1806,7 @@ function coldLabels(breakdown) {
     return [label(days[0], '1y'), label(days[1], '3y')];
 }
 
-// Owner list of one folder, loaded by clicking its cold-data bar
+// File owners of one folder, loaded by clicking its cold-data bar
 function buildFolderOwnersHtml(systemName, path) {
     const entry = folderOwners.get(systemName + '\0' + path);
     if (!entry) return '';
@@ -1715,46 +1815,21 @@ function buildFolderOwnersHtml(systemName, path) {
         return html`<div class="folder-owners">Owners unavailable: ${escapeHtml(entry.error)}</div>`;
     }
     if (!entry.owners) return '<div class="folder-owners">No owner data for this folder</div>';
-    const rowsHtml = buildOwnerRowsHtml(entry.owners, entry.total, null);
+    const rowsHtml = buildOwnerRowsHtml(entry.owners, entry.total);
     const otherHtml = buildOtherOwnersHtml(entry.other);
     return html`<div class="folder-owners">${rowsHtml}${otherHtml}</div>`;
 }
 
-// "Top storage users (scanned folders)": the device rollup, top 5 then all
-function buildOwnersHtml(b, sectionCls = '', systemName = '') {
-    if (!b || typeof b !== 'object' || managerFeatures.breakdown === false) return '';
-    const device = (b.device && typeof b.device === 'object') ? b.device : null;
-    const owners = device && Array.isArray(device.owners)
-        ? device.owners.filter(o => o && typeof o === 'object' && typeof o.owner === 'string') : [];
-    if (!owners.length) return '';
-    const sorted = [...owners].sort((x, y) => (toNumber(y.bytes) || 0) - (toNumber(x.bytes) || 0));
-    const open   = expandedOwners.has(systemName);
-    const rowsHtml  = buildOwnerRowsHtml(open ? sorted : sorted.slice(0, OWNERS_SHOWN), toNumber(device.bytes), 'storage_breakdown');
-    const otherHtml = open || sorted.length <= OWNERS_SHOWN ? buildOtherOwnersHtml(device.other) : '';
-    const moreHtml  = sorted.length <= OWNERS_SHOWN ? ''
-        : open ? '<div class="owners-more" data-expand="owners">Show fewer</div>'
-        : html`<div class="owners-more" data-expand="owners">+${fmtInt(sorted.length - OWNERS_SHOWN)} more</div>`;
-    const asOf = b.timestamp ? 'Scan of ' + formatTimestamp(b.timestamp) : '';
-    return html`
-        <div class="card-section ${sectionCls}">
-            <div class="section-label" title="${escapeHtml(asOf)}">Top storage users (scanned folders)</div>
-            <div class="owner-list">${rowsHtml}${otherHtml}${moreHtml}</div>
-        </div>`;
-}
-
-// owner | size (share of total) | share not modified for a year.  With
-// dataType set, each row opens that owner's storage history.
-function buildOwnerRowsHtml(owners, total, dataType) {
+// owner | size (share of total) | share not modified for a year
+function buildOwnerRowsHtml(owners, total) {
     return owners.map(o => {
         const name  = String(o.owner ?? '');
         const bytes = toNumber(o.bytes);
         const c1    = toNumber(o.cold_1y_bytes);
         const share = total > 0 && bytes !== null ? ` (${(bytes / total * 100).toFixed(0)}%)` : '';
         const coldText = bytes > 0 && c1 !== null ? `${(c1 / bytes * 100).toFixed(0)}% ≥1y` : '—';
-        const attrsHtml = dataType
-            ? html` data-type="${escapeHtml(dataType)}" data-metric="${escapeHtml('owner/' + name + '/bytes')}"` : '';
         return html`
-            <div class="owner-row"${attrsHtml}>
+            <div class="owner-row">
                 <span class="user-name" title="${escapeHtml(name)}">${escapeHtml(shortUser(name))}</span>
                 <span class="owner-size">${formatBytes(bytes)}${escapeHtml(share)}</span>
                 <span class="owner-cold" title="Share not modified for at least a year">${escapeHtml(coldText)}</span>
@@ -1772,8 +1847,10 @@ function buildOtherOwnersHtml(other) {
         </div>`;
 }
 
-function toggleOwnerList(systemName) {
-    if (!expandedOwners.delete(systemName)) expandedOwners.add(systemName);
+// Click on a drive: open or close its folder list
+function toggleVolume(systemName, path) {
+    const key = systemName + '\0' + path;
+    if (!openVolumes.delete(key)) openVolumes.add(key);
     rerenderCards();
 }
 
@@ -1839,10 +1916,9 @@ function rerenderCards() {
 // -------------------------------------------------------------------------
 
 // dataType: history data type (default system_metrics); entity: one user of
-// user_metrics.  Storage owners are measured daily, so they default to all data.
+// user_metrics.
 function showMetricChart(systemName, metricField, metricLabel, dataType = null, entity = null) {
-    const range = dataType === 'storage_breakdown' ? 'all' : '24';   // default: last 24 hours
-    openChart('metric', systemName, metricField, metricLabel, range, dataType, entity);
+    openChart('metric', systemName, metricField, metricLabel, '24', dataType, entity);   // last 24 hours
 }
 
 function showVolumeChart(systemName, volumePath, volumeLabel) {
@@ -2434,12 +2510,9 @@ function shortUser(name) {
 }
 
 // Chart title for card items without a .metric-label: per-user metrics,
-// session counts, disk temperatures and storage owners
+// session counts and disk temperatures
 function chartLabelFor(metric, dataType, entity) {
     let m;
-    if (dataType === 'storage_breakdown' && (m = /^owner\/(.+)\/bytes$/.exec(metric))) {
-        return `${shortUser(m[1])} storage (scanned folders)`;
-    }
     if (dataType === 'storage_health' && (m = /^disk_(.+)_temperature_c$/.exec(metric))) {
         return `Disk ${m[1]} temperature`;
     }

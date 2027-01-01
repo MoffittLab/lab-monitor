@@ -144,10 +144,15 @@ Each appears only when the Manager and the collector provide its data.
   components; temperature chips that open the disk's temperature history (only for disks the collector keeps
   history for: not USB disks, only the first 48 others, and one disk per history key). The summary-strip button shows ⚠
   for warning or ✖ for critical.
-- **Storage owners:** each scanned folder gets a thin bar for the share not modified for 3 years or more (dark)
-  and 1–3 years (mid); clicking it loads that folder's owner list (not on Windows, which has no owners). **Top
-  storage users (scanned folders)** lists the top 5 owners with size, share and share not modified for a year;
-  `+N more` expands it. Clicking an owner opens their storage history (default range All).
+- **Storage** (every card): the system's used, total and free space, then a row per drive (volume) with its own
+  used, total and free space and its top 3 users. A user is a folder name (`E:\Users\Alice` is Alice): folders of
+  one name on a drive are added up, nothing is added up across drives, and a folder inside another scanned
+  folder isn't counted twice. Clicking a drive opens all its scanned folders, largest first, with their share of
+  the drive's used space, and a **History** button for the drive's usage chart. Only the drives in the collector's
+  `volumes` and the folders in its `scan_paths` appear; a drive with no scanned folders shows its capacity only.
+  Folders on no reported drive are listed under **Other folders**.
+- **Cold data and file owners:** in the folder list, a thin bar shows the share not modified for 3 years or more
+  (dark) and 1–3 years (mid); clicking it loads that folder's file owners (not on Windows, which has none).
 - **Charts:** when the Manager answers with aggregated points (hourly or daily rollups, or downsampled data
   with min/max), the chart shades the min–max band behind the average line and hover shows `avg (min–max)`.
   The info line reads e.g. `Hourly averages in 5-hour buckets · 1,752 points from 105,120 measurements · shaded
