@@ -184,6 +184,15 @@ def test_pid_alive(sessions):
     assert sessions._pid_alive(1)              # PermissionError (not ours) still means alive
 
 
+def test_pid_alive_sends_no_signal_on_windows(sessions, monkeypatch):
+    # os.kill(pid, 0) is a Ctrl-C to the whole console there
+    sent = []
+    monkeypatch.setattr(sessions.sys, 'platform', 'win32')
+    monkeypatch.setattr(sessions.os, 'kill', lambda *args: sent.append(args))
+    assert sessions._pid_alive(1234) and not sessions._pid_alive(0)
+    assert sent == []
+
+
 def test_truncated_or_missing_utmp_is_unavailable(sessions, tmp_path):
     path = tmp_path / 'utmp'
     path.write_bytes(utmp('alice', 'pts/0', '10.0.0.4', '10.0.0.4')[:300])

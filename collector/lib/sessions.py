@@ -323,6 +323,10 @@ def _pid_alive(pid: int) -> bool:
     """Whether a utmp record's process still exists (stale records outlive a crashed login)."""
     if pid <= 0:
         return False
+    if sys.platform == 'win32':
+        # Signal 0 is CTRL_C_EVENT there: os.kill would interrupt processes
+        # instead of probing one. Windows has no utmp, so only tests get here.
+        return True
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
